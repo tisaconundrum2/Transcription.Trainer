@@ -11,13 +11,13 @@ builder.Services.AddDbContext<MelShardsContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("DefaultConnection")));
 
 if (mode != "worker")
+{
     builder.Services.AddControllersWithViews();
+    builder.WebHost.UseStaticWebAssets();
+}
 
 if (mode != "web")
     builder.Services.AddHostedService<Worker>();
-
-if (mode != "worker")
-    builder.WebHost.UseStaticWebAssets();
 
 var app = builder.Build();
 
