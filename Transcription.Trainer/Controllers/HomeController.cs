@@ -87,6 +87,14 @@ public class HomeController : Controller
         try
         {
             var job = await GetJobResourceAsync();
+
+            // Prevent duplicate runs
+            await foreach (var exec in job.GetContainerAppJobExecutions())
+            {
+                if (exec.Data.Status?.ToString() is "Running" or "Processing" or "Unknown")
+                    return Conflict(new { error = $"Job {exec.Data.Name} is already running" });
+            }
+
             var operation = await job.StartAsync(Azure.WaitUntil.Started, new ContainerAppJobExecutionTemplate());
             return Ok(new { message = "Training job started", hasCompleted = operation.HasCompleted });
         }
