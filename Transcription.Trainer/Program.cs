@@ -15,7 +15,11 @@ builder.Services.AddDbContext<MelShardsContext>(options =>
 if (mode != "worker")
 {
     builder.Services.AddControllersWithViews();
-    builder.Services.AddSingleton(new ArmClient(new DefaultAzureCredential()));
+    var managedIdClientId = builder.Configuration["Azure:ManagedIdentityClientId"];
+    var credential = managedIdClientId is not null
+        ? new DefaultAzureCredential(new DefaultAzureCredentialOptions { ManagedIdentityClientId = managedIdClientId })
+        : new DefaultAzureCredential();
+    builder.Services.AddSingleton(new ArmClient(credential));
     builder.WebHost.UseStaticWebAssets();
 }
 

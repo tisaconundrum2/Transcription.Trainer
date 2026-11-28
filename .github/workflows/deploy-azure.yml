@@ -59,14 +59,11 @@ jobs:
               "RUN_MODE=web" \
               "ConnectionStrings__DefaultConnection=${{ secrets.DB_CONNECTION_STRING }}"
 
-      - name: Enable managed identity on web app and grant job start permission
+      - name: Attach user-assigned managed identity to web app
         run: |
-          az containerapp identity assign -n trainer-web -g ${{ env.RESOURCE_GROUP }} --system-assigned --only-show-errors
-          PRINCIPAL_ID=$(az containerapp show -n trainer-web -g ${{ env.RESOURCE_GROUP }} --query "identity.principalId" -o tsv)
-          az role assignment create \
-            --assignee "$PRINCIPAL_ID" \
-            --role "Contributor" \
-            --scope "/subscriptions/${{ secrets.AZURE_SUBSCRIPTION_ID }}/resourceGroups/${{ env.RESOURCE_GROUP }}" \
+          az containerapp identity assign \
+            -n trainer-web -g ${{ env.RESOURCE_GROUP }} \
+            --user-assigned /subscriptions/${{ secrets.AZURE_SUBSCRIPTION_ID }}/resourcegroups/${{ env.RESOURCE_GROUP }}/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-trainer-web \
             --only-show-errors 2>/dev/null || true
 
       - name: Deploy training worker job
