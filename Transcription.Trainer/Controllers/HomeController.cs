@@ -87,8 +87,8 @@ public class HomeController : Controller
         try
         {
             var job = await GetJobResourceAsync();
-            var result = await job.StartAsync(Azure.WaitUntil.Started, new ContainerAppJobExecutionTemplate());
-            return Ok(new { message = "Training job started", name = result.Value?.Name });
+            var operation = await job.StartAsync(Azure.WaitUntil.Started, new ContainerAppJobExecutionTemplate());
+            return Ok(new { message = "Training job started", hasCompleted = operation.HasCompleted });
         }
         catch (Exception ex)
         {
