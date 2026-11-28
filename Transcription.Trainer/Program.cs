@@ -1,3 +1,5 @@
+using Azure.Identity;
+using Azure.ResourceManager;
 using Transcription.Trainer;
 using Transcription.Trainer.Data;
 using Microsoft.EntityFrameworkCore;
@@ -13,6 +15,7 @@ builder.Services.AddDbContext<MelShardsContext>(options =>
 if (mode != "worker")
 {
     builder.Services.AddControllersWithViews();
+    builder.Services.AddSingleton(new ArmClient(new DefaultAzureCredential()));
     builder.WebHost.UseStaticWebAssets();
 }
 

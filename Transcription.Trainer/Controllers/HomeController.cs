@@ -1,4 +1,8 @@
 using System.Diagnostics;
+using Azure.Identity;
+using Azure.ResourceManager;
+using Azure.ResourceManager.AppContainers;
+using Azure.ResourceManager.AppContainers.Models;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Transcription.Trainer.Data;
@@ -10,11 +14,13 @@ public class HomeController : Controller
 {
     private readonly MelShardsContext _db;
     private readonly IConfiguration _config;
+    private readonly ArmClient _arm;
 
-    public HomeController(MelShardsContext db, IConfiguration config)
+    public HomeController(MelShardsContext db, IConfiguration config, ArmClient arm)
     {
         _db = db;
         _config = config;
+        _arm = arm;
     }
 
     public async Task<IActionResult> Index()
@@ -78,26 +84,11 @@ public class HomeController : Controller
     [HttpPost("/api/training/start")]
     public async Task<IActionResult> StartTrainingJob()
     {
-        var rg = _config["Azure:ResourceGroup"] ?? "rg-transcription-trainer";
-        var jobName = _config["Azure:WorkerJobName"] ?? "trainer-worker";
-
         try
         {
-            var psi = new ProcessStartInfo("az",
-                $"containerapp job start -n {jobName} -g {rg} -o json")
-            {
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-            };
-            using var proc = Process.Start(psi)!;
-            var output = await proc.StandardOutput.ReadToEndAsync();
-            var error = await proc.StandardError.ReadToEndAsync();
-            await proc.WaitForExitAsync();
-
-            if (proc.ExitCode != 0)
-                return StatusCode(500, new { error = error.Trim() });
-
-            return Ok(new { message = "Training job started", output = output.Trim() });
+            var job = await GetJobResourceAsync();
+            var result = await job.StartAsync(Azure.WaitUntil.Started, new ContainerAppJobExecutionTemplate());
+            return Ok(new { message = "Training job started", name = result.Value?.Name });
         }
         catch (Exception ex)
         {
@@ -108,27 +99,38 @@ public class HomeController : Controller
     [HttpGet("/api/training/job-status")]
     public async Task<IActionResult> GetJobStatus()
     {
-        var rg = _config["Azure:ResourceGroup"] ?? "rg-transcription-trainer";
-        var jobName = _config["Azure:WorkerJobName"] ?? "trainer-worker";
-
         try
         {
-            var psi = new ProcessStartInfo("az",
-                $"containerapp job execution list -n {jobName} -g {rg} -o json")
+            var job = await GetJobResourceAsync();
+            var executions = new List<object>();
+            await foreach (var exec in job.GetContainerAppJobExecutions())
             {
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-            };
-            using var proc = Process.Start(psi)!;
-            var output = await proc.StandardOutput.ReadToEndAsync();
-            await proc.WaitForExitAsync();
-
-            return Content(output, "application/json");
+                executions.Add(new
+                {
+                    name = exec.Data.Name,
+                    status = exec.Data.Status?.ToString(),
+                    startTime = exec.Data.StartOn,
+                    endTime = exec.Data.EndOn,
+                });
+                if (executions.Count >= 10) break;
+            }
+            return Json(executions);
         }
         catch (Exception ex)
         {
             return StatusCode(500, new { error = ex.Message });
         }
+    }
+
+    private async Task<ContainerAppJobResource> GetJobResourceAsync()
+    {
+        var subId = _config["Azure:SubscriptionId"] ?? throw new InvalidOperationException("Azure:SubscriptionId not configured");
+        var rg = _config["Azure:ResourceGroup"] ?? "rg-transcription-trainer";
+        var jobName = _config["Azure:WorkerJobName"] ?? "trainer-worker";
+
+        var sub = _arm.GetSubscriptionResource(new Azure.Core.ResourceIdentifier($"/subscriptions/{subId}"));
+        var rgResource = (await sub.GetResourceGroupAsync(rg)).Value;
+        return (await rgResource.GetContainerAppJobAsync(jobName)).Value;
     }
 
     [HttpGet("/api/training/latest-run")]
