@@ -10,14 +10,12 @@ namespace Transcription.Trainer.Models;
 /// </summary>
 public class SymmetricEncoder : Module<Tensor, Tensor, Tensor>
 {
-    private readonly int _r;
     private readonly float _eps;
-    private readonly Tensor _idxI;
-    private readonly Tensor _idxJ;
+    private readonly long[] _idxIData;
+    private readonly long[] _idxJData;
 
     public SymmetricEncoder(int r, float eps = 1e-8f) : base("SymmetricEncoder")
     {
-        _r = r;
         _eps = eps;
 
         var idxI = new List<long>();
@@ -29,17 +27,17 @@ public class SymmetricEncoder : Module<Tensor, Tensor, Tensor>
                 idxJ.Add(j);
             }
 
-        _idxI = tensor(idxI.ToArray(), dtype: ScalarType.Int64);
-        _idxJ = tensor(idxJ.ToArray(), dtype: ScalarType.Int64);
-        register_buffer("idx_i", _idxI);
-        register_buffer("idx_j", _idxJ);
+        _idxIData = idxI.ToArray();
+        _idxJData = idxJ.ToArray();
     }
 
     public override Tensor forward(Tensor zT, Tensor zDelta)
     {
-        // s_ij = z_t,i * z_Δ,j + z_t,j * z_Δ,i
-        var p = zT.index_select(-1, _idxI) * zDelta.index_select(-1, _idxJ)
-              + zT.index_select(-1, _idxJ) * zDelta.index_select(-1, _idxI);
+        using var idxI = from_array(_idxIData).to(zT.device);
+        using var idxJ = from_array(_idxJData).to(zT.device);
+
+        var p = zT.index_select(-1, idxI) * zDelta.index_select(-1, idxJ)
+              + zT.index_select(-1, idxJ) * zDelta.index_select(-1, idxI);
 
         var norm = p.norm(dim: -1, keepdim: true).clamp_min(_eps);
         return p / norm;
