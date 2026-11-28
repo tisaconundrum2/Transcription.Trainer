@@ -54,19 +54,19 @@ namespace Transcription.Trainer.Migrations
                         .HasColumnType("double precision")
                         .HasColumnName("learning_rate");
 
-                    b.Property<string>("ModelPath")
+                    b.Property<byte[]>("ModelData")
                         .IsRequired()
-                        .HasColumnType("text")
-                        .HasColumnName("model_path");
+                        .HasColumnType("bytea")
+                        .HasColumnName("model_data");
 
-                    b.Property<string>("OnnxPath")
-                        .HasColumnType("text")
-                        .HasColumnName("onnx_path");
+                    b.Property<byte[]>("OnnxData")
+                        .HasColumnType("bytea")
+                        .HasColumnName("onnx_data");
 
-                    b.Property<string>("OptimizerPath")
+                    b.Property<byte[]>("OptimizerData")
                         .IsRequired()
-                        .HasColumnType("text")
-                        .HasColumnName("optimizer_path");
+                        .HasColumnType("bytea")
+                        .HasColumnName("optimizer_data");
 
                     b.Property<int>("SamplesTrained")
                         .HasColumnType("integer")

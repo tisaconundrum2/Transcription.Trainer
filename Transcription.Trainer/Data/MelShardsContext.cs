@@ -101,9 +101,9 @@ public partial class MelShardsContext : DbContext
             entity.Property(e => e.LearningRate).HasColumnName("learning_rate");
             entity.Property(e => e.BatchesTrained).HasColumnName("batches_trained");
             entity.Property(e => e.SamplesTrained).HasColumnName("samples_trained");
-            entity.Property(e => e.ModelPath).HasColumnName("model_path");
-            entity.Property(e => e.OptimizerPath).HasColumnName("optimizer_path");
-            entity.Property(e => e.OnnxPath).HasColumnName("onnx_path");
+            entity.Property(e => e.ModelData).HasColumnName("model_data");
+            entity.Property(e => e.OptimizerData).HasColumnName("optimizer_data");
+            entity.Property(e => e.OnnxData).HasColumnName("onnx_data");
             entity.Property(e => e.IsBest).HasColumnName("is_best");
             entity.Property(e => e.CreatedAt)
                 .HasDefaultValueSql("now()")

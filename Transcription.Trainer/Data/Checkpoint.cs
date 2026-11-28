@@ -10,10 +10,9 @@ public partial class Checkpoint
     public int BatchesTrained { get; set; }
     public int SamplesTrained { get; set; }
 
-    // File paths for resume
-    public string ModelPath { get; set; } = null!;
-    public string OptimizerPath { get; set; } = null!;
-    public string? OnnxPath { get; set; }
+    public byte[] ModelData { get; set; } = null!;
+    public byte[] OptimizerData { get; set; } = null!;
+    public byte[]? OnnxData { get; set; }
 
     public bool IsBest { get; set; }
     public DateTime CreatedAt { get; set; }

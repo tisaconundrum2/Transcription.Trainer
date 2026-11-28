@@ -74,7 +74,6 @@ jobs:
             --env-vars \
               "RUN_MODE=worker" \
               "ConnectionStrings__DefaultConnection=${{ secrets.DB_CONNECTION_STRING }}" \
-              "CheckpointDir=/data/checkpoints" \
             --registry-server ${{ env.REGISTRY }} \
             --registry-username ${{ github.actor }} \
             --registry-password ${{ secrets.GHCR_TOKEN }} \

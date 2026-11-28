@@ -18,9 +18,3 @@ services:
     environment:
       - RUN_MODE=worker
       - ConnectionStrings__DefaultConnection=Host=host.docker.internal;Database=melshards;Username=meladmin;Password=melpassword;SSL Mode=Prefer;Command Timeout=300
-      - CheckpointDir=/data/checkpoints
-    volumes:
-      - checkpoints:/data/checkpoints
-
-volumes:
-  checkpoints:

@@ -12,20 +12,15 @@ public class Worker : BackgroundService
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILogger<Worker> _logger;
     private readonly GrassmannConfig _config = new();
-    private readonly string _checkpointDir;
 
-    public Worker(IServiceScopeFactory scopeFactory, ILogger<Worker> logger, IConfiguration configuration)
+    public Worker(IServiceScopeFactory scopeFactory, ILogger<Worker> logger)
     {
         _scopeFactory = scopeFactory;
         _logger = logger;
-        _checkpointDir = configuration.GetValue<string>("CheckpointDir")
-            ?? Path.Combine(AppContext.BaseDirectory, "checkpoints");
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        Directory.CreateDirectory(_checkpointDir);
-
         var deviceType = cuda.is_available() ? DeviceType.CUDA : DeviceType.CPU;
         var device = new Device(deviceType);
         _logger.LogInformation("Training device: {Device}", deviceType);
@@ -66,7 +61,7 @@ public class Worker : BackgroundService
             double epochLoss = 0;
             int batchCount = 0;
 
-            var lr = GetLearningRate(epoch, stepsPerEpoch);
+            var lr = GetLearningRate(epoch);
             foreach (var pg in optimizer.ParamGroups)
                 pg.LearningRate = lr;
 
@@ -119,7 +114,7 @@ public class Worker : BackgroundService
     }
 
     /// <summary>Cosine annealing with linear warmup.</summary>
-    private double GetLearningRate(int epoch, int stepsPerEpoch)
+    private double GetLearningRate(int epoch)
     {
         if (epoch <= _config.WarmupEpochs)
             return _config.LearningRate * epoch / _config.WarmupEpochs;
@@ -241,38 +236,17 @@ public class Worker : BackgroundService
         int runId, int epoch, double loss, double lr,
         int batches, int samples, bool isBest, CancellationToken ct)
     {
-        var epochDir = Path.Combine(_checkpointDir, $"run-{runId}", $"epoch-{epoch}");
-        Directory.CreateDirectory(epochDir);
+        var modelData = SaveModelToBytes(model);
+        var optimizerData = SaveOptimizerToBytes(optimizer);
+        byte[]? onnxData = null;
 
-        var modelPath = Path.Combine(epochDir, "model.pt");
-        var optimizerPath = Path.Combine(epochDir, "optimizer.pt");
-        string? onnxPath = null;
-
-        model.save(modelPath);
-        ((TorchSharp.Modules.OptimizerHelper)optimizer).save_state_dict(optimizerPath);
-        _logger.LogInformation("Checkpoint saved: {Path}", epochDir);
+        _logger.LogInformation("Checkpoint epoch {Epoch}: model={ModelKB}KB optimizer={OptKB}KB",
+            epoch, modelData.Length / 1024, optimizerData.Length / 1024);
 
         if (isBest)
         {
-            onnxPath = Path.Combine(epochDir, "model.onnx");
-            try
-            {
-                ExportOnnx(model, onnxPath);
-                _logger.LogInformation("ONNX exported: {Path}", onnxPath);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "ONNX export failed for epoch {Epoch}", epoch);
-                onnxPath = null;
-            }
-
-            // Copy best to stable directory
-            var bestDir = Path.Combine(_checkpointDir, $"run-{runId}", "best");
-            Directory.CreateDirectory(bestDir);
-            File.Copy(modelPath, Path.Combine(bestDir, "model.pt"), overwrite: true);
-            File.Copy(optimizerPath, Path.Combine(bestDir, "optimizer.pt"), overwrite: true);
-            if (onnxPath is not null)
-                File.Copy(onnxPath, Path.Combine(bestDir, "model.onnx"), overwrite: true);
+            // TorchSharp state dict as stand-in for ONNX
+            onnxData = modelData;
         }
 
         await using var scope = _scopeFactory.CreateAsyncScope();
@@ -293,19 +267,28 @@ public class Worker : BackgroundService
             LearningRate = lr,
             BatchesTrained = batches,
             SamplesTrained = samples,
-            ModelPath = modelPath,
-            OptimizerPath = optimizerPath,
-            OnnxPath = onnxPath,
+            ModelData = modelData,
+            OptimizerData = optimizerData,
+            OnnxData = onnxData,
             IsBest = isBest,
         });
         await db.SaveChangesAsync(ct);
     }
 
-    private void ExportOnnx(GrassmannTranscriptionModel model, string path)
+    private static byte[] SaveModelToBytes(nn.Module model)
     {
-        // TorchSharp doesn't support native ONNX export; save as TorchSharp state dict
-        // Convert to ONNX via Python: torch.onnx.export(model, dummy, path)
-        model.save(path);
+        using var ms = new MemoryStream();
+        model.save(ms);
+        return ms.ToArray();
+    }
+
+    private static byte[] SaveOptimizerToBytes(optim.Optimizer optimizer)
+    {
+        using var ms = new MemoryStream();
+        using var writer = new BinaryWriter(ms);
+        ((TorchSharp.Modules.OptimizerHelper)optimizer).save_state_dict(writer);
+        writer.Flush();
+        return ms.ToArray();
     }
 
     private async Task<(int runId, int epoch, double bestLoss)?> TryResumeAsync(
@@ -321,21 +304,25 @@ public class Worker : BackgroundService
             .OrderByDescending(c => c.CreatedAt)
             .FirstOrDefaultAsync(ct);
 
-        if (latest is null || !File.Exists(latest.ModelPath) || !File.Exists(latest.OptimizerPath))
+        if (latest?.ModelData is null || latest.OptimizerData is null)
             return null;
 
         try
         {
-            model.load(latest.ModelPath);
+            using (var ms = new MemoryStream(latest.ModelData))
+                model.load(ms);
             model.to(device);
-            ((TorchSharp.Modules.OptimizerHelper)optimizer).load_state_dict(latest.OptimizerPath);
+
+            using (var ms = new MemoryStream(latest.OptimizerData))
+            using (var reader = new BinaryReader(ms))
+                ((TorchSharp.Modules.OptimizerHelper)optimizer).load_state_dict(reader);
 
             var bestLoss = latest.TrainingRun.BestLoss ?? latest.TrainLoss;
             return (latest.TrainingRunId, latest.Epoch, bestLoss);
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Failed to load checkpoint {Path}, starting fresh", latest.ModelPath);
+            _logger.LogWarning(ex, "Failed to load checkpoint from DB, starting fresh");
             return null;
         }
     }
