@@ -17,16 +17,17 @@ public class PositionalEncoding : Module<Tensor, Tensor>
         _dropout = Dropout(dropout);
 
         var pe = zeros(maxLen, dModel);
-        var position = arange(0, maxLen, dtype: ScalarType.Float32).unsqueeze(1);
-        var divTerm = exp(arange(0, dModel, 2, dtype: ScalarType.Float32) * (-Math.Log(10000.0) / dModel));
+        using var position = arange(0, maxLen, dtype: ScalarType.Float32).unsqueeze(1);
+        using var divTerm = exp(arange(0, dModel, 2, dtype: ScalarType.Float32) * (-Math.Log(10000.0) / dModel));
+        using var sinVals = sin(position * divTerm);
+        using var cosVals = cos(position * divTerm);
 
-        var sinVals = sin(position * divTerm);
-        var cosVals = cos(position * divTerm);
-        // Interleave sin/cos into even/odd columns
         pe[TensorIndex.Colon, TensorIndex.Slice(0, null, 2)] = sinVals;
         pe[TensorIndex.Colon, TensorIndex.Slice(1, null, 2)] = cosVals;
 
-        _pe = pe.unsqueeze(0).detach(); // (1, maxLen, dModel)
+        // Clone to own the data, then dispose the temp
+        _pe = pe.unsqueeze(0).clone();
+        pe.Dispose();
         register_buffer("pe", _pe);
 
         RegisterComponents();
