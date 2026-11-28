@@ -1,0 +1,85 @@
+name: Deploy to Azure Container Apps
+
+on:
+  workflow_run:
+    workflows: ["Build and Push Docker Images"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_PREFIX: ghcr.io/${{ github.repository_owner }}/transcription-trainer
+  RESOURCE_GROUP: rg-transcription-trainer
+  LOCATION: eastus
+  ENVIRONMENT: cae-transcription-trainer
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    steps:
+      - uses: azure/login@v2
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+      - name: Create Container Apps environment (idempotent)
+        run: |
+          az containerapp env create \
+            -n ${{ env.ENVIRONMENT }} \
+            -g ${{ env.RESOURCE_GROUP }} \
+            -l ${{ env.LOCATION }} \
+            --only-show-errors 2>/dev/null || true
+
+      - name: Deploy web dashboard
+        run: |
+          az containerapp create \
+            -n trainer-web \
+            -g ${{ env.RESOURCE_GROUP }} \
+            --environment ${{ env.ENVIRONMENT }} \
+            --image ${{ env.IMAGE_PREFIX }}-web:latest \
+            --target-port 8080 \
+            --ingress external \
+            --min-replicas 1 \
+            --max-replicas 1 \
+            --cpu 0.5 \
+            --memory 1.0Gi \
+            --env-vars \
+              "RUN_MODE=web" \
+              "ConnectionStrings__DefaultConnection=${{ secrets.DB_CONNECTION_STRING }}" \
+            --registry-server ${{ env.REGISTRY }} \
+            --registry-username ${{ github.actor }} \
+            --registry-password ${{ secrets.GHCR_TOKEN }} \
+            --only-show-errors 2>/dev/null || \
+          az containerapp update \
+            -n trainer-web \
+            -g ${{ env.RESOURCE_GROUP }} \
+            --image ${{ env.IMAGE_PREFIX }}-web:latest \
+            --set-env-vars \
+              "RUN_MODE=web" \
+              "ConnectionStrings__DefaultConnection=${{ secrets.DB_CONNECTION_STRING }}"
+
+      - name: Deploy training worker job
+        run: |
+          az containerapp job create \
+            -n trainer-worker \
+            -g ${{ env.RESOURCE_GROUP }} \
+            --environment ${{ env.ENVIRONMENT }} \
+            --image ${{ env.IMAGE_PREFIX }}-worker:latest \
+            --trigger-type Manual \
+            --replica-timeout 86400 \
+            --replica-retry-limit 1 \
+            --cpu 4.0 \
+            --memory 8.0Gi \
+            --env-vars \
+              "RUN_MODE=worker" \
+              "ConnectionStrings__DefaultConnection=${{ secrets.DB_CONNECTION_STRING }}" \
+              "CheckpointDir=/data/checkpoints" \
+            --registry-server ${{ env.REGISTRY }} \
+            --registry-username ${{ github.actor }} \
+            --registry-password ${{ secrets.GHCR_TOKEN }} \
+            --only-show-errors 2>/dev/null || \
+          az containerapp job update \
+            -n trainer-worker \
+            -g ${{ env.RESOURCE_GROUP }} \
+            --image ${{ env.IMAGE_PREFIX }}-worker:latest
