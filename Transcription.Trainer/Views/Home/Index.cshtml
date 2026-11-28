@@ -38,6 +38,35 @@
 </div>
 
 <div class="row mb-4">
+    <div class="col-md-6">
+        <div class="card">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <span>Job Control</span>
+                <span class="badge" id="jobBadge">—</span>
+            </div>
+            <div class="card-body">
+                <button class="btn btn-success btn-lg w-100 mb-3" id="btnStart" onclick="startJob()">
+                    <span id="btnStartText">▶ Start Training Job</span>
+                    <span id="btnStartSpinner" class="spinner-border spinner-border-sm d-none" role="status"></span>
+                </button>
+                <div id="jobLog" class="small text-muted" style="max-height:120px;overflow-y:auto;"></div>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-6">
+        <div class="card">
+            <div class="card-header">Recent Executions</div>
+            <div class="card-body" style="max-height:180px;overflow-y:auto;">
+                <table class="table table-sm mb-0" id="execTable">
+                    <thead><tr><th>Name</th><th>Status</th><th>Started</th></tr></thead>
+                    <tbody></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="row mb-4">
     <div class="col-md-8">
         <div class="card">
             <div class="card-header">Training Loss</div>
@@ -162,8 +191,82 @@
                 Math.min(...data.map(d => d.trainLoss)).toFixed(4);
         }
 
+        async function startJob() {
+            const btn = document.getElementById('btnStart');
+            const text = document.getElementById('btnStartText');
+            const spinner = document.getElementById('btnStartSpinner');
+            const log = document.getElementById('jobLog');
+
+            btn.disabled = true;
+            text.textContent = 'Starting...';
+            spinner.classList.remove('d-none');
+
+            try {
+                const res = await fetch('/api/training/start', { method: 'POST' });
+                const data = await res.json();
+                if (res.ok) {
+                    log.innerHTML = `<div class="text-success">✓ ${data.message}</div>` + log.innerHTML;
+                    refreshJobStatus();
+                } else {
+                    log.innerHTML = `<div class="text-danger">✗ ${data.error}</div>` + log.innerHTML;
+                }
+            } catch (e) {
+                log.innerHTML = `<div class="text-danger">✗ ${e.message}</div>` + log.innerHTML;
+            } finally {
+                btn.disabled = false;
+                text.textContent = '▶ Start Training Job';
+                spinner.classList.add('d-none');
+            }
+        }
+
+        async function refreshJobStatus() {
+            try {
+                const res = await fetch('/api/training/job-status');
+                if (!res.ok) return;
+                const execs = await res.json();
+                const tbody = document.querySelector('#execTable tbody');
+                const badge = document.getElementById('jobBadge');
+
+                if (!execs || !execs.length) {
+                    badge.textContent = 'No executions';
+                    badge.className = 'badge bg-secondary';
+                    return;
+                }
+
+                const latest = execs[0];
+                const status = latest.properties?.status || latest.status || 'Unknown';
+                badge.textContent = status;
+                badge.className = 'badge ' + (
+                    status === 'Running' ? 'bg-primary' :
+                    status === 'Succeeded' ? 'bg-success' :
+                    status === 'Failed' ? 'bg-danger' : 'bg-secondary');
+
+                tbody.innerHTML = execs.slice(0, 5).map(e => {
+                    const s = e.properties?.status || e.status || '?';
+                    const name = e.name || '—';
+                    const started = e.properties?.startTime
+                        ? new Date(e.properties.startTime).toLocaleString() : '—';
+                    return `<tr><td>${name}</td><td>${s}</td><td>${started}</td></tr>`;
+                }).join('');
+            } catch { }
+
+            // Also refresh the DB-side run status
+            try {
+                const res = await fetch('/api/training/latest-run');
+                if (!res.ok) return;
+                const run = await res.json();
+                if (run) {
+                    document.getElementById('status').textContent = run.status || '—';
+                    document.getElementById('epoch').textContent = run.currentEpoch || 0;
+                    if (run.bestLoss) document.getElementById('bestLoss').textContent = run.bestLoss.toFixed(4);
+                }
+            } catch { }
+        }
+
         initCharts();
         refresh();
+        refreshJobStatus();
         setInterval(refresh, 10000);
+        setInterval(refreshJobStatus, 15000);
     </script>
 }
