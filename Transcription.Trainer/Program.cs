@@ -16,6 +16,9 @@ if (mode != "worker")
 if (mode != "web")
     builder.Services.AddHostedService<Worker>();
 
+if (mode != "worker")
+    builder.WebHost.UseStaticWebAssets();
+
 var app = builder.Build();
 
 if (mode != "worker")
@@ -29,11 +32,10 @@ if (mode != "worker")
     app.UseHttpsRedirection();
     app.UseRouting();
     app.UseAuthorization();
-    app.MapStaticAssets();
+    app.UseStaticFiles();
     app.MapControllerRoute(
         name: "default",
-        pattern: "{controller=Home}/{action=Index}/{id?}")
-        .WithStaticAssets();
+        pattern: "{controller=Home}/{action=Index}/{id?}");
 }
 
 app.Run();

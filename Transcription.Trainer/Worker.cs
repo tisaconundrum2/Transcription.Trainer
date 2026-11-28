@@ -79,9 +79,9 @@ public class Worker : BackgroundService
                 var (melTensor, melLengths, targetTensor, targetLengths) = PrepareBatch(batch, device);
 
                 var logProbs = model.forward(melTensor);
-                var outputLengths = model.GetOutputLengths(melLengths);
+                var outputLengths = model.GetOutputLengths(melLengths).to(ScalarType.Int32);
 
-                var loss = ctcLoss.forward(logProbs, targetTensor, outputLengths, targetLengths);
+                var loss = ctcLoss.forward(logProbs, targetTensor, outputLengths, targetLengths.to(ScalarType.Int32));
 
                 optimizer.zero_grad();
                 loss.backward();
