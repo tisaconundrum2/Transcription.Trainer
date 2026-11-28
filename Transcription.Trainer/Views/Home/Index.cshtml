@@ -1,0 +1,169 @@
+﻿@{
+    ViewData["Title"] = "Training Dashboard";
+}
+
+<div class="row mb-4">
+    <div class="col-md-3">
+        <div class="card text-bg-primary">
+            <div class="card-body">
+                <h6 class="card-title">Status</h6>
+                <h3 id="status">@ViewBag.Status</h3>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-3">
+        <div class="card text-bg-info">
+            <div class="card-body">
+                <h6 class="card-title">Epoch</h6>
+                <h3 id="epoch">@ViewBag.CurrentEpoch</h3>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-3">
+        <div class="card text-bg-success">
+            <div class="card-body">
+                <h6 class="card-title">Best Loss</h6>
+                <h3 id="bestLoss">@ViewBag.BestLoss</h3>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-3">
+        <div class="card text-bg-secondary">
+            <div class="card-body">
+                <h6 class="card-title">Trainable Samples</h6>
+                <h3>@ViewBag.TotalSamples</h3>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="row mb-4">
+    <div class="col-md-8">
+        <div class="card">
+            <div class="card-header">Training Loss</div>
+            <div class="card-body">
+                <canvas id="lossChart" height="300"></canvas>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-4">
+        <div class="card">
+            <div class="card-header">Learning Rate</div>
+            <div class="card-body">
+                <canvas id="lrChart" height="300"></canvas>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="row">
+    <div class="col-12">
+        <div class="card">
+            <div class="card-header">Checkpoints</div>
+            <div class="card-body table-responsive">
+                <table class="table table-sm table-striped" id="checkpointTable">
+                    <thead>
+                        <tr>
+                            <th>Epoch</th>
+                            <th>Loss</th>
+                            <th>LR</th>
+                            <th>Batches</th>
+                            <th>Samples</th>
+                            <th>Best</th>
+                            <th>Time</th>
+                        </tr>
+                    </thead>
+                    <tbody></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+    <script>
+        const runId = @(ViewBag.RunId ?? 0);
+        let lossChart, lrChart;
+
+        function initCharts() {
+            const lossCtx = document.getElementById('lossChart').getContext('2d');
+            lossChart = new Chart(lossCtx, {
+                type: 'line',
+                data: { labels: [], datasets: [{
+                    label: 'Train Loss',
+                    data: [],
+                    borderColor: '#0d6efd',
+                    backgroundColor: 'rgba(13,110,253,0.1)',
+                    fill: true,
+                    tension: 0.3,
+                    pointRadius: 4,
+                    pointBackgroundColor: []
+                }]},
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    scales: { y: { beginAtZero: true, title: { display: true, text: 'CTC Loss' } },
+                              x: { title: { display: true, text: 'Epoch' } } },
+                    plugins: { legend: { display: false } }
+                }
+            });
+
+            const lrCtx = document.getElementById('lrChart').getContext('2d');
+            lrChart = new Chart(lrCtx, {
+                type: 'line',
+                data: { labels: [], datasets: [{
+                    label: 'Learning Rate',
+                    data: [],
+                    borderColor: '#198754',
+                    tension: 0.3,
+                    pointRadius: 2
+                }]},
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    scales: { y: { title: { display: true, text: 'LR' } },
+                              x: { title: { display: true, text: 'Epoch' } } },
+                    plugins: { legend: { display: false } }
+                }
+            });
+        }
+
+        async function refresh() {
+            if (!runId) return;
+            const res = await fetch(`/api/training/checkpoints/${runId}`);
+            const data = await res.json();
+            if (!data.length) return;
+
+            lossChart.data.labels = data.map(d => d.epoch);
+            lossChart.data.datasets[0].data = data.map(d => d.trainLoss);
+            lossChart.data.datasets[0].pointBackgroundColor = data.map(d =>
+                d.isBest ? '#198754' : '#0d6efd');
+            lossChart.update();
+
+            lrChart.data.labels = data.map(d => d.epoch);
+            lrChart.data.datasets[0].data = data.map(d => d.learningRate);
+            lrChart.update();
+
+            const tbody = document.querySelector('#checkpointTable tbody');
+            tbody.innerHTML = data.map(d => `<tr class="${d.isBest ? 'table-success' : ''}">
+                <td>${d.epoch}</td>
+                <td>${d.trainLoss.toFixed(4)}</td>
+                <td>${d.learningRate.toExponential(2)}</td>
+                <td>${d.batchesTrained}</td>
+                <td>${d.samplesTrained}</td>
+                <td>${d.isBest ? '★' : ''}</td>
+                <td>${new Date(d.createdAt).toLocaleTimeString()}</td>
+            </tr>`).reverse().join('');
+
+            const last = data[data.length - 1];
+            document.getElementById('epoch').textContent = last.epoch;
+            document.getElementById('bestLoss').textContent =
+                Math.min(...data.map(d => d.trainLoss)).toFixed(4);
+        }
+
+        initCharts();
+        refresh();
+        setInterval(refresh, 10000);
+    </script>
+}

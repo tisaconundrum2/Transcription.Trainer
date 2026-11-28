@@ -1,0 +1,121 @@
+﻿using System;
+using System.Collections.Generic;
+using Microsoft.EntityFrameworkCore;
+
+namespace Transcription.Trainer.Data;
+
+public partial class MelShardsContext : DbContext
+{
+    public MelShardsContext(DbContextOptions<MelShardsContext> options)
+        : base(options)
+    {
+    }
+
+    public virtual DbSet<Sample> Samples { get; set; }
+
+    public virtual DbSet<Shard> Shards { get; set; }
+
+    public virtual DbSet<TrainingRun> TrainingRuns { get; set; }
+
+    public virtual DbSet<Checkpoint> Checkpoints { get; set; }
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<Sample>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("samples_pkey");
+
+            entity.ToTable("samples");
+
+            entity.HasIndex(e => e.Frames, "idx_samples_frames");
+
+            entity.HasIndex(e => e.SourceShard, "idx_samples_shard");
+
+            entity.HasIndex(e => e.SourceShard, "idx_samples_source_shard");
+
+            entity.Property(e => e.Id).HasColumnName("id");
+            entity.Property(e => e.CreatedAt)
+                .HasDefaultValueSql("now()")
+                .HasColumnName("created_at");
+            entity.Property(e => e.Frames).HasColumnName("frames");
+            entity.Property(e => e.MelBins).HasColumnName("mel_bins");
+            entity.Property(e => e.MelData).HasColumnName("mel_data");
+            entity.Property(e => e.SourceShard).HasColumnName("source_shard");
+            entity.Property(e => e.TokenIds).HasColumnName("token_ids");
+            entity.Property(e => e.Trainable)
+                .HasDefaultValue(true)
+                .HasColumnName("trainable");
+            entity.Property(e => e.Transcript).HasColumnName("transcript");
+        });
+
+        modelBuilder.Entity<Shard>(entity =>
+        {
+            entity.HasKey(e => e.Name).HasName("shards_pkey");
+
+            entity.ToTable("shards");
+
+            entity.Property(e => e.Name).HasColumnName("name");
+            entity.Property(e => e.ImportedAt)
+                .HasDefaultValueSql("now()")
+                .HasColumnName("imported_at");
+            entity.Property(e => e.SampleCount).HasColumnName("sample_count");
+            entity.Property(e => e.SizeBytes).HasColumnName("size_bytes");
+            entity.Property(e => e.TotalFrames).HasColumnName("total_frames");
+        });
+
+        modelBuilder.Entity<TrainingRun>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("training_runs_pkey");
+
+            entity.ToTable("training_runs");
+
+            entity.Property(e => e.Id).HasColumnName("id");
+            entity.Property(e => e.Config)
+                .HasColumnType("jsonb")
+                .HasColumnName("config");
+            entity.Property(e => e.RunName).HasColumnName("run_name");
+            entity.Property(e => e.SampleCount).HasColumnName("sample_count");
+            entity.Property(e => e.ShardCount).HasColumnName("shard_count");
+            entity.Property(e => e.StartedAt)
+                .HasDefaultValueSql("now()")
+                .HasColumnName("started_at");
+            entity.Property(e => e.CompletedAt).HasColumnName("completed_at");
+            entity.Property(e => e.CurrentEpoch).HasColumnName("current_epoch");
+            entity.Property(e => e.BestLoss).HasColumnName("best_loss");
+            entity.Property(e => e.Status).HasColumnName("status");
+        });
+
+        modelBuilder.Entity<Checkpoint>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("checkpoints_pkey");
+
+            entity.ToTable("checkpoints");
+
+            entity.HasIndex(e => new { e.TrainingRunId, e.Epoch }, "idx_checkpoints_run_epoch")
+                .IsUnique();
+
+            entity.Property(e => e.Id).HasColumnName("id");
+            entity.Property(e => e.TrainingRunId).HasColumnName("training_run_id");
+            entity.Property(e => e.Epoch).HasColumnName("epoch");
+            entity.Property(e => e.TrainLoss).HasColumnName("train_loss");
+            entity.Property(e => e.LearningRate).HasColumnName("learning_rate");
+            entity.Property(e => e.BatchesTrained).HasColumnName("batches_trained");
+            entity.Property(e => e.SamplesTrained).HasColumnName("samples_trained");
+            entity.Property(e => e.ModelPath).HasColumnName("model_path");
+            entity.Property(e => e.OptimizerPath).HasColumnName("optimizer_path");
+            entity.Property(e => e.OnnxPath).HasColumnName("onnx_path");
+            entity.Property(e => e.IsBest).HasColumnName("is_best");
+            entity.Property(e => e.CreatedAt)
+                .HasDefaultValueSql("now()")
+                .HasColumnName("created_at");
+
+            entity.HasOne(e => e.TrainingRun)
+                .WithMany(e => e.Checkpoints)
+                .HasForeignKey(e => e.TrainingRunId);
+        });
+
+        OnModelCreatingPartial(modelBuilder);
+    }
+
+    partial void OnModelCreatingPartial(ModelBuilder modelBuilder);
+}

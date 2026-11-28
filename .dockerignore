@@ -1,0 +1,7 @@
+**/bin/
+**/obj/
+**/.vs/
+**/node_modules/
+appsettings.Production.json
+*.user
+*.suo

@@ -1,0 +1,26 @@
+services:
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+    ports:
+      - "8080:8080"
+    environment:
+      - RUN_MODE=web
+      - ConnectionStrings__DefaultConnection=Host=host.docker.internal;Database=melshards;Username=meladmin;Password=melpassword;SSL Mode=Prefer;Command Timeout=300
+    depends_on:
+      - worker
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    environment:
+      - RUN_MODE=worker
+      - ConnectionStrings__DefaultConnection=Host=host.docker.internal;Database=melshards;Username=meladmin;Password=melpassword;SSL Mode=Prefer;Command Timeout=300
+      - CheckpointDir=/data/checkpoints
+    volumes:
+      - checkpoints:/data/checkpoints
+
+volumes:
+  checkpoints:

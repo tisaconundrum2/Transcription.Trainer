@@ -1,0 +1,17 @@
+FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS base
+WORKDIR /app
+EXPOSE 8080
+
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+WORKDIR /src
+COPY Transcription.Trainer/Transcription.Trainer.csproj Transcription.Trainer/
+RUN dotnet restore Transcription.Trainer/Transcription.Trainer.csproj -p:ContainerRuntime=linux
+COPY Transcription.Trainer/ Transcription.Trainer/
+RUN dotnet publish Transcription.Trainer/Transcription.Trainer.csproj -c Release -o /app/publish --no-restore -p:ContainerRuntime=linux
+
+FROM base AS final
+WORKDIR /app
+COPY --from=build /app/publish .
+ENV RUN_MODE=web
+ENV ASPNETCORE_URLS=http://+:8080
+ENTRYPOINT ["dotnet", "Transcription.Trainer.dll"]
