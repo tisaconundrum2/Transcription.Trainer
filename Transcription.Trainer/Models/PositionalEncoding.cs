@@ -37,7 +37,9 @@ public class PositionalEncoding : Module<Tensor, Tensor>
     public override Tensor forward(Tensor x)
     {
         var seqLen = (int)x.shape[1];
-        using var pe = tensor(_peData.AsSpan(0, seqLen * _dModel), [1, seqLen, _dModel], device: x.device);
+        using var pe = from_array(_peData.AsMemory(0, seqLen * _dModel).ToArray())
+            .reshape(1, seqLen, _dModel)
+            .to(x.device);
         x = x + pe;
         return _dropout.forward(x);
     }
