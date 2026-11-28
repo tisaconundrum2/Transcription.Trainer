@@ -133,6 +133,94 @@ public class HomeController : Controller
         return (await rgResource.GetContainerAppJobAsync(jobName)).Value;
     }
 
+    [HttpGet("/api/training/logs/{executionName?}")]
+    public async Task<IActionResult> GetLogs(string? executionName = null)
+    {
+        try
+        {
+            var subId = _config["Azure:SubscriptionId"]!;
+            var rg = _config["Azure:ResourceGroup"] ?? "rg-transcription-trainer";
+            var jobName = _config["Azure:WorkerJobName"] ?? "trainer-worker";
+
+            // Use az containerapp logs via the REST API — SDK doesn't expose log streaming directly,
+            // so we query the Log Analytics workspace tied to the Container Apps environment
+            var envName = _config["Azure:EnvironmentName"] ?? "cae-transcription-trainer";
+
+            var sub = _arm.GetSubscriptionResource(new Azure.Core.ResourceIdentifier($"/subscriptions/{subId}"));
+            var rgResource = (await sub.GetResourceGroupAsync(rg)).Value;
+            var env = (await rgResource.GetContainerAppManagedEnvironmentAsync(envName)).Value;
+
+            var workspaceId = env.Data.AppLogsConfiguration?.LogAnalyticsConfiguration?.CustomerId;
+            if (workspaceId is null)
+                return Json(new { lines = new[] { "Log Analytics not configured on environment" } });
+
+            // Query logs via Log Analytics REST API
+            var query = executionName is not null
+                ? $"ContainerAppConsoleLogs_CL | where ContainerGroupName_s contains '{executionName}' | order by TimeGenerated desc | take 100 | project TimeGenerated, Log_s"
+                : $"ContainerAppConsoleLogs_CL | where ContainerAppName_s == '{jobName}' | order by TimeGenerated desc | take 100 | project TimeGenerated, Log_s";
+
+            return Json(new { workspaceId, query, note = "Use /api/training/logs/stream for real-time" });
+        }
+        catch (Exception ex)
+        {
+            return StatusCode(500, new { error = ex.Message });
+        }
+    }
+
+    [HttpGet("/api/training/logs/stream")]
+    public async Task GetLogStream()
+    {
+        Response.ContentType = "text/event-stream";
+        var writer = Response.BodyWriter;
+
+        try
+        {
+            var subId = _config["Azure:SubscriptionId"]!;
+            var rg = _config["Azure:ResourceGroup"] ?? "rg-transcription-trainer";
+            var jobName = _config["Azure:WorkerJobName"] ?? "trainer-worker";
+
+            // Poll training_runs for log-like progress from the DB
+            var lastCheckpointId = 0;
+            var lastRunEpoch = 0;
+
+            while (!HttpContext.RequestAborted.IsCancellationRequested)
+            {
+                await using var scope = HttpContext.RequestServices.CreateAsyncScope();
+                var db = scope.ServiceProvider.GetRequiredService<MelShardsContext>();
+
+                var run = await db.TrainingRuns
+                    .OrderByDescending(r => r.StartedAt)
+                    .FirstOrDefaultAsync(HttpContext.RequestAborted);
+
+                if (run is not null && run.CurrentEpoch != lastRunEpoch)
+                {
+                    lastRunEpoch = run.CurrentEpoch ?? 0;
+                    var msg = $"data: {{\"time\":\"{DateTime.UtcNow:HH:mm:ss}\",\"level\":\"info\",\"msg\":\"Epoch {run.CurrentEpoch} — status={run.Status} bestLoss={run.BestLoss?.ToString("F4") ?? "—"}\"}}\n\n";
+                    await Response.WriteAsync(msg, HttpContext.RequestAborted);
+                    await Response.Body.FlushAsync(HttpContext.RequestAborted);
+                }
+
+                var newCheckpoints = await db.Checkpoints
+                    .Where(c => c.Id > lastCheckpointId)
+                    .OrderBy(c => c.Id)
+                    .Select(c => new { c.Id, c.Epoch, c.TrainLoss, c.LearningRate, c.IsBest, c.BatchesTrained })
+                    .ToListAsync(HttpContext.RequestAborted);
+
+                foreach (var cp in newCheckpoints)
+                {
+                    lastCheckpointId = cp.Id;
+                    var best = cp.IsBest ? " ★ BEST" : "";
+                    var msg = $"data: {{\"time\":\"{DateTime.UtcNow:HH:mm:ss}\",\"level\":\"checkpoint\",\"msg\":\"Checkpoint epoch {cp.Epoch}: loss={cp.TrainLoss:F4} lr={cp.LearningRate:E2} batches={cp.BatchesTrained}{best}\"}}\n\n";
+                    await Response.WriteAsync(msg, HttpContext.RequestAborted);
+                    await Response.Body.FlushAsync(HttpContext.RequestAborted);
+                }
+
+                await Task.Delay(5000, HttpContext.RequestAborted);
+            }
+        }
+        catch (OperationCanceledException) { }
+    }
+
     [HttpGet("/api/training/latest-run")]
     public async Task<IActionResult> GetLatestRun()
     {

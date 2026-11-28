@@ -85,6 +85,20 @@
     </div>
 </div>
 
+<div class="row mb-4">
+    <div class="col-12">
+        <div class="card">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <span>Live Logs</span>
+                <span class="badge bg-secondary" id="logStatus">disconnected</span>
+            </div>
+            <div class="card-body p-0">
+                <pre id="logPanel" style="height:250px;overflow-y:auto;margin:0;padding:12px;background:#1e1e1e;color:#d4d4d4;font-size:12px;font-family:'Cascadia Code',monospace;"></pre>
+            </div>
+        </div>
+    </div>
+</div>
+
 <div class="row">
     <div class="col-12">
         <div class="card">
@@ -263,9 +277,51 @@
             } catch { }
         }
 
+        function connectLogStream() {
+            const panel = document.getElementById('logPanel');
+            const badge = document.getElementById('logStatus');
+            const es = new EventSource('/api/training/logs/stream');
+
+            es.onopen = () => {
+                badge.textContent = 'connected';
+                badge.className = 'badge bg-success';
+                appendLog('--- log stream connected ---', '#6a9955');
+            };
+
+            es.onmessage = (e) => {
+                try {
+                    const d = JSON.parse(e.data);
+                    const color = d.level === 'checkpoint' ? '#4ec9b0' : '#d4d4d4';
+                    appendLog(`[${d.time}] ${d.msg}`, color);
+                } catch {
+                    appendLog(e.data, '#d4d4d4');
+                }
+            };
+
+            es.onerror = () => {
+                badge.textContent = 'reconnecting...';
+                badge.className = 'badge bg-warning';
+                es.close();
+                setTimeout(connectLogStream, 5000);
+            };
+        }
+
+        function appendLog(text, color = '#d4d4d4') {
+            const panel = document.getElementById('logPanel');
+            const line = document.createElement('span');
+            line.style.color = color;
+            line.textContent = text + '\n';
+            panel.appendChild(line);
+            panel.scrollTop = panel.scrollHeight;
+            // Keep last 500 lines
+            while (panel.childNodes.length > 500)
+                panel.removeChild(panel.firstChild);
+        }
+
         initCharts();
         refresh();
         refreshJobStatus();
+        connectLogStream();
         setInterval(refresh, 10000);
         setInterval(refreshJobStatus, 15000);
     </script>
