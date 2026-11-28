@@ -16,8 +16,8 @@ if (mode != "worker")
 {
     builder.Services.AddControllersWithViews();
     var managedIdClientId = builder.Configuration["Azure:ManagedIdentityClientId"];
-    var credential = managedIdClientId is not null
-        ? new DefaultAzureCredential(new DefaultAzureCredentialOptions { ManagedIdentityClientId = managedIdClientId })
+    Azure.Core.TokenCredential credential = managedIdClientId is not null
+        ? new ManagedIdentityCredential(managedIdClientId)
         : new DefaultAzureCredential();
     builder.Services.AddSingleton(new ArmClient(credential));
     builder.WebHost.UseStaticWebAssets();
