@@ -5,37 +5,40 @@ using static TorchSharp.torch.nn;
 
 namespace Transcription.Trainer.Models;
 
-/// <summary>Sinusoidal positional encoding.</summary>
+/// <summary>Sinusoidal positional encoding — precomputed as float[] to avoid TorchSharp buffer issues.</summary>
 public class PositionalEncoding : Module<Tensor, Tensor>
 {
     private readonly Dropout _dropout;
-    private readonly Tensor _pe;
+    private readonly float[] _peData;
+    private readonly int _maxLen;
+    private readonly int _dModel;
 
     public PositionalEncoding(int dModel, int maxLen = 5000, float dropout = 0.1f)
         : base("PositionalEncoding")
     {
         _dropout = Dropout(dropout);
+        _maxLen = maxLen;
+        _dModel = dModel;
 
-        var pe = zeros(maxLen, dModel);
-        using var position = arange(0, maxLen, dtype: ScalarType.Float32).unsqueeze(1);
-        using var divTerm = exp(arange(0, dModel, 2, dtype: ScalarType.Float32) * (-Math.Log(10000.0) / dModel));
-        using var sinVals = sin(position * divTerm);
-        using var cosVals = cos(position * divTerm);
-
-        pe[TensorIndex.Colon, TensorIndex.Slice(0, null, 2)] = sinVals;
-        pe[TensorIndex.Colon, TensorIndex.Slice(1, null, 2)] = cosVals;
-
-        // Clone to own the data, then dispose the temp
-        _pe = pe.unsqueeze(0).clone();
-        pe.Dispose();
-        register_buffer("pe", _pe);
+        _peData = new float[maxLen * dModel];
+        for (int pos = 0; pos < maxLen; pos++)
+        {
+            for (int i = 0; i < dModel / 2; i++)
+            {
+                var angle = (float)(pos / Math.Pow(10000.0, 2.0 * i / dModel));
+                _peData[pos * dModel + 2 * i] = MathF.Sin(angle);
+                _peData[pos * dModel + 2 * i + 1] = MathF.Cos(angle);
+            }
+        }
 
         RegisterComponents();
     }
 
     public override Tensor forward(Tensor x)
     {
-        x = x + _pe.narrow(1, 0, x.shape[1]);
+        var seqLen = (int)x.shape[1];
+        using var pe = tensor(_peData.AsSpan(0, seqLen * _dModel), [1, seqLen, _dModel], device: x.device);
+        x = x + pe;
         return _dropout.forward(x);
     }
 }
