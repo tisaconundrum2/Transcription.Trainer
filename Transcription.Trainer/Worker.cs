@@ -81,6 +81,10 @@ public class Worker : BackgroundService
                 var logProbs = model.forward(melTensor);
                 var outputLengths = model.GetOutputLengths(melLengths).to(ScalarType.Int32);
 
+                // CTC requires: output_lengths <= T and target_lengths <= output_lengths
+                var maxT = (int)logProbs.shape[0];
+                outputLengths = outputLengths.clamp(max: maxT);
+
                 var loss = ctcLoss.forward(logProbs, targetTensor, outputLengths, targetLengths.to(ScalarType.Int32));
 
                 optimizer.zero_grad();
@@ -171,6 +175,15 @@ public class Worker : BackgroundService
             var tokens = s.TokenIds;
             allTargets.AddRange(tokens);
             targetLens[i] = tokens.Count;
+        }
+
+        // Per-utterance normalization (zero mean, unit variance) — matches Python pipeline
+        for (int i = 0; i < batchSize; i++)
+        {
+            var utt = melData[i];
+            var mean = utt.mean();
+            var std = utt.std() + 1e-6f;
+            melData[i] = (utt - mean) / std;
         }
 
         var melTensor = melData.to(device);
@@ -348,12 +361,14 @@ public class Worker : BackgroundService
         await using var scope = _scopeFactory.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<MelShardsContext>();
 
+        double? dbBestLoss = bestLoss < 1e38 ? bestLoss : null;
+
         await db.TrainingRuns
             .Where(r => r.Id == runId)
             .ExecuteUpdateAsync(s => s
                 .SetProperty(r => r.Status, status)
                 .SetProperty(r => r.CurrentEpoch, epoch)
-                .SetProperty(r => r.BestLoss, bestLoss)
+                .SetProperty(r => r.BestLoss, dbBestLoss)
                 .SetProperty(r => r.CompletedAt, status == "completed" ? DateTime.UtcNow : (DateTime?)null),
             ct);
     }
