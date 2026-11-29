@@ -196,9 +196,17 @@ namespace Transcription.Trainer.Migrations
                         .HasColumnType("jsonb")
                         .HasColumnName("config");
 
+                    b.Property<int?>("CurrentBatch")
+                        .HasColumnType("integer")
+                        .HasColumnName("current_batch");
+
                     b.Property<int?>("CurrentEpoch")
                         .HasColumnType("integer")
                         .HasColumnName("current_epoch");
+
+                    b.Property<double?>("CurrentLoss")
+                        .HasColumnType("double precision")
+                        .HasColumnName("current_loss");
 
                     b.Property<string>("RunName")
                         .IsRequired()
@@ -222,6 +230,10 @@ namespace Transcription.Trainer.Migrations
                     b.Property<string>("Status")
                         .HasColumnType("text")
                         .HasColumnName("status");
+
+                    b.Property<int?>("TotalBatches")
+                        .HasColumnType("integer")
+                        .HasColumnName("total_batches");
 
                     b.HasKey("Id")
                         .HasName("training_runs_pkey");

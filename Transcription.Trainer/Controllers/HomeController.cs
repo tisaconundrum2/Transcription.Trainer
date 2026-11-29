@@ -234,6 +234,7 @@ public class HomeController : Controller
             // Poll training_runs for log-like progress from the DB
             var lastCheckpointId = 0;
             var lastRunEpoch = 0;
+            var lastBatch = 0;
 
             while (!HttpContext.RequestAborted.IsCancellationRequested)
             {
@@ -244,10 +245,12 @@ public class HomeController : Controller
                     .OrderByDescending(r => r.StartedAt)
                     .FirstOrDefaultAsync(HttpContext.RequestAborted);
 
-                if (run is not null && run.CurrentEpoch != lastRunEpoch)
+                if (run is not null && (run.CurrentEpoch != lastRunEpoch || run.CurrentBatch != lastBatch))
                 {
                     lastRunEpoch = run.CurrentEpoch ?? 0;
-                    var msg = $"data: {{\"time\":\"{DateTime.UtcNow:HH:mm:ss}\",\"level\":\"info\",\"msg\":\"Epoch {run.CurrentEpoch} — status={run.Status} bestLoss={run.BestLoss?.ToString("F4") ?? "—"}\"}}\n\n";
+                    lastBatch = run.CurrentBatch ?? 0;
+                    var pct = run.TotalBatches > 0 ? (100.0 * (run.CurrentBatch ?? 0) / run.TotalBatches.Value).ToString("F1") : "?";
+                    var msg = $"data: {{\"time\":\"{DateTime.UtcNow:HH:mm:ss}\",\"level\":\"info\",\"msg\":\"Epoch {run.CurrentEpoch} batch {run.CurrentBatch}/{run.TotalBatches} ({pct}%) loss={run.CurrentLoss?.ToString("F4") ?? "—"}\"}}\n\n";
                     await Response.WriteAsync(msg, HttpContext.RequestAborted);
                     await Response.Body.FlushAsync(HttpContext.RequestAborted);
                 }
@@ -284,6 +287,9 @@ public class HomeController : Controller
                 r.RunName,
                 r.Status,
                 r.CurrentEpoch,
+                r.CurrentBatch,
+                r.TotalBatches,
+                r.CurrentLoss,
                 r.BestLoss,
                 r.StartedAt,
             })

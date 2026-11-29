@@ -164,8 +164,17 @@ public class Worker : BackgroundService
                 batchCount++;
 
                 if (batchCount <= 3 || batchCount % 50 == 0)
+                {
                     _logger.LogInformation("Epoch {Epoch} batch {Batch}/{Total} loss={Loss:F4}",
-                        epoch, batchCount, stepsPerEpoch, loss.item<float>());
+                        epoch, batchCount, stepsPerEpoch, lossVal);
+
+                    // Update DB with intra-epoch progress every 50 batches
+                    if (batchCount % 50 == 0)
+                    {
+                        var runningAvg = epochLoss / batchCount;
+                        await UpdateRunProgressAsync(runId, epoch, batchCount, stepsPerEpoch, runningAvg, stoppingToken);
+                    }
+                }
 
                 // Await the prefetched batch (should already be ready by now)
                 currentBatch = await prefetchTask;
@@ -419,6 +428,21 @@ public class Worker : BackgroundService
         db.TrainingRuns.Add(run);
         await db.SaveChangesAsync(ct);
         return run.Id;
+    }
+
+    private async Task UpdateRunProgressAsync(int runId, int epoch, int batch, int totalBatches, double loss, CancellationToken ct)
+    {
+        await using var scope = _scopeFactory.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<MelShardsContext>();
+
+        await db.TrainingRuns
+            .Where(r => r.Id == runId)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(r => r.CurrentEpoch, epoch)
+                .SetProperty(r => r.CurrentBatch, batch)
+                .SetProperty(r => r.TotalBatches, totalBatches)
+                .SetProperty(r => r.CurrentLoss, loss),
+            ct);
     }
 
     private async Task UpdateRunStatusAsync(int runId, string status, int epoch, double bestLoss, CancellationToken ct)

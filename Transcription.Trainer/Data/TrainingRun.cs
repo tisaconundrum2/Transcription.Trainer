@@ -21,6 +21,12 @@ public partial class TrainingRun
 
     public int? CurrentEpoch { get; set; }
 
+    public int? CurrentBatch { get; set; }
+
+    public int? TotalBatches { get; set; }
+
+    public double? CurrentLoss { get; set; }
+
     public double? BestLoss { get; set; }
 
     public string? Status { get; set; }

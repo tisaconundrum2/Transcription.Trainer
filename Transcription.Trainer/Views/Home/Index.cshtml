@@ -318,9 +318,11 @@
                 if (!res.ok) return;
                 const run = await res.json();
                 if (run) {
+                    const batchPct = run.totalBatches ? ` (${(100 * run.currentBatch / run.totalBatches).toFixed(1)}%)` : '';
                     document.getElementById('status').textContent = run.status || '—';
-                    document.getElementById('epoch').textContent = run.currentEpoch || 0;
-                    if (run.bestLoss) document.getElementById('bestLoss').textContent = run.bestLoss.toFixed(4);
+                    document.getElementById('epoch').textContent = `${run.currentEpoch || 0}${batchPct}`;
+                    if (run.currentLoss) document.getElementById('bestLoss').textContent = run.currentLoss.toFixed(4);
+                    else if (run.bestLoss) document.getElementById('bestLoss').textContent = run.bestLoss.toFixed(4);
                 }
             } catch { }
         }
