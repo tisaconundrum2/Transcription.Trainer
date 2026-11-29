@@ -80,6 +80,51 @@
     </div>
 </div>
 
+<div class="row mb-4" id="metricsRow" style="display:none;">
+    <div class="col-md-3">
+        <div class="card text-bg-dark">
+            <div class="card-body">
+                <h6 class="card-title">GPU Memory</h6>
+                <h3 id="gpuMem">—</h3>
+                <small id="gpuName" class="text-muted"></small>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-3">
+        <div class="card text-bg-dark">
+            <div class="card-body">
+                <h6 class="card-title">System RAM</h6>
+                <h3 id="ramUsage">—</h3>
+                <div class="progress mt-1" style="height:6px;">
+                    <div class="progress-bar bg-warning" id="ramBar" style="width:0%"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-3">
+        <div class="card text-bg-dark">
+            <div class="card-body">
+                <h6 class="card-title">CPU Usage</h6>
+                <h3 id="cpuUsage">—</h3>
+                <div class="progress mt-1" style="height:6px;">
+                    <div class="progress-bar bg-info" id="cpuBar" style="width:0%"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-3">
+        <div class="card text-bg-dark">
+            <div class="card-body">
+                <h6 class="card-title">GPU Util</h6>
+                <h3 id="gpuUtil">—</h3>
+                <div class="progress mt-1" style="height:6px;">
+                    <div class="progress-bar bg-success" id="gpuBar" style="width:0%"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
 <div class="row mb-4">
     <div class="col-md-8">
         <div class="card">
@@ -323,6 +368,29 @@
                     document.getElementById('epoch').textContent = `${run.currentEpoch || 0}${batchPct}`;
                     if (run.currentLoss) document.getElementById('bestLoss').textContent = run.currentLoss.toFixed(4);
                     else if (run.bestLoss) document.getElementById('bestLoss').textContent = run.bestLoss.toFixed(4);
+
+                    if (run.metricsJson) {
+                        try {
+                            const m = JSON.parse(run.metricsJson);
+                            document.getElementById('metricsRow').style.display = '';
+                            if (m.GpuMemUsedMb != null && m.GpuMemTotalMb) {
+                                const gpuPct = (m.GpuMemUsedMb / m.GpuMemTotalMb * 100).toFixed(0);
+                                document.getElementById('gpuMem').textContent = `${(m.GpuMemUsedMb/1024).toFixed(1)} / ${(m.GpuMemTotalMb/1024).toFixed(1)} GB`;
+                                document.getElementById('gpuName').textContent = m.GpuName || '';
+                            }
+                            const ramPct = m.RamTotalMb ? (m.RamUsedMb / m.RamTotalMb * 100).toFixed(0) : 0;
+                            document.getElementById('ramUsage').textContent = `${(m.RamUsedMb/1024).toFixed(1)} / ${(m.RamTotalMb/1024).toFixed(1)} GB`;
+                            document.getElementById('ramBar').style.width = ramPct + '%';
+                            document.getElementById('cpuUsage').textContent = m.CpuPercent.toFixed(1) + '%';
+                            document.getElementById('cpuBar').style.width = Math.min(100, m.CpuPercent).toFixed(0) + '%';
+                            if (m.GpuUtilPercent != null) {
+                                document.getElementById('gpuUtil').textContent = m.GpuUtilPercent.toFixed(1) + '%';
+                                document.getElementById('gpuBar').style.width = m.GpuUtilPercent.toFixed(0) + '%';
+                            } else {
+                                document.getElementById('gpuUtil').textContent = 'N/A';
+                            }
+                        } catch {}
+                    }
                 }
             } catch { }
         }

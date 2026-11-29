@@ -208,6 +208,10 @@ namespace Transcription.Trainer.Migrations
                         .HasColumnType("double precision")
                         .HasColumnName("current_loss");
 
+                    b.Property<string>("MetricsJson")
+                        .HasColumnType("text")
+                        .HasColumnName("metrics_json");
+
                     b.Property<string>("RunName")
                         .IsRequired()
                         .HasColumnType("text")

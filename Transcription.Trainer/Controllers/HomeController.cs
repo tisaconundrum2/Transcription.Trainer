@@ -292,6 +292,7 @@ public class HomeController : Controller
                 r.CurrentLoss,
                 r.BestLoss,
                 r.StartedAt,
+                r.MetricsJson,
             })
             .FirstOrDefaultAsync();
 

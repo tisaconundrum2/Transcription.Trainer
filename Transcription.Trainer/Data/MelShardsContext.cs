@@ -84,6 +84,7 @@ public partial class MelShardsContext : DbContext
             entity.Property(e => e.CurrentBatch).HasColumnName("current_batch");
             entity.Property(e => e.TotalBatches).HasColumnName("total_batches");
             entity.Property(e => e.CurrentLoss).HasColumnName("current_loss");
+            entity.Property(e => e.MetricsJson).HasColumnName("metrics_json");
             entity.Property(e => e.BestLoss).HasColumnName("best_loss");
             entity.Property(e => e.Status).HasColumnName("status");
         });

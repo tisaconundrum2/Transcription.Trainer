@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Transcription.Trainer.Data;
@@ -12,6 +13,9 @@ public class Worker : BackgroundService
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILogger<Worker> _logger;
     private readonly GrassmannConfig _config;
+
+    // Latest metrics snapshot, read by the metrics API
+    internal static SystemMetrics? LatestMetrics;
 
     public Worker(IServiceScopeFactory scopeFactory, ILogger<Worker> logger, IConfiguration configuration)
     {
@@ -67,18 +71,13 @@ public class Worker : BackgroundService
             foreach (var pg in optimizer.ParamGroups)
                 pg.LearningRate = lr;
 
-            // Double-buffer: prefetch next batch from DB while GPU trains on current
-            Task<List<Sample>?> prefetchTask = null!;
-            var batchEnumerator = LoadBatchesAsync(_config.BatchSize, stoppingToken).GetAsyncEnumerator(stoppingToken);
+            // Load as many samples as fit in 85% of system RAM, serve batches from memory
+            var pool = await LoadSamplePoolAsync(totalSamples, stoppingToken);
+            int poolOffset = 0;
 
-            // Prime the first batch
-            List<Sample>? currentBatch = await batchEnumerator.MoveNextAsync() ? batchEnumerator.Current : null;
-
-            while (currentBatch is not null && !stoppingToken.IsCancellationRequested)
+            while (poolOffset < pool.Count && !stoppingToken.IsCancellationRequested)
             {
-                // Start prefetching next batch in background
-                prefetchTask = Task.Run(async () =>
-                    await batchEnumerator.MoveNextAsync() ? batchEnumerator.Current : null, stoppingToken);
+                var currentBatch = pool.GetRange(poolOffset, Math.Min(_config.BatchSize, pool.Count - poolOffset));
 
                 using var scope = NewDisposeScope();
 
@@ -121,7 +120,7 @@ public class Worker : BackgroundService
                     if (validCount == 0)
                     {
                         batchCount++;
-                        currentBatch = await prefetchTask;
+                        poolOffset += _config.BatchSize;
                         continue;
                     }
                     // CTC uses flat targets — recompute for valid samples only
@@ -151,7 +150,7 @@ public class Worker : BackgroundService
                 if (float.IsNaN(lossVal) || float.IsInfinity(lossVal))
                 {
                     batchCount++;
-                    currentBatch = await prefetchTask;
+                    poolOffset += _config.BatchSize;
                     continue;
                 }
 
@@ -168,19 +167,18 @@ public class Worker : BackgroundService
                     _logger.LogInformation("Epoch {Epoch} batch {Batch}/{Total} loss={Loss:F4}",
                         epoch, batchCount, stepsPerEpoch, lossVal);
 
-                    // Update DB with intra-epoch progress every 50 batches
                     if (batchCount % 50 == 0)
                     {
                         var runningAvg = epochLoss / batchCount;
+                        LatestMetrics = CollectMetrics();
                         await UpdateRunProgressAsync(runId, epoch, batchCount, stepsPerEpoch, runningAvg, stoppingToken);
                     }
                 }
 
-                // Await the prefetched batch (should already be ready by now)
-                currentBatch = await prefetchTask;
+                poolOffset += _config.BatchSize;
             }
 
-            await batchEnumerator.DisposeAsync();
+            pool.Clear();
 
             var avgLoss = batchCount > 0 ? epochLoss / batchCount : 0;
             _logger.LogInformation("Epoch {Epoch}/{Total} complete — avg loss={Loss:F4} lr={Lr:E2}",
@@ -283,20 +281,39 @@ public class Worker : BackgroundService
         return await db.Samples.CountAsync(s => s.Trainable, ct);
     }
 
-    /// <summary>Streams shuffled batches from the database.</summary>
-    private async IAsyncEnumerable<List<Sample>> LoadBatchesAsync(
-        int batchSize, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    /// <summary>Load as many shuffled samples as fit in 85% of available RAM in a single query.</summary>
+    private async Task<List<Sample>> LoadSamplePoolAsync(int totalSamples, CancellationToken ct)
     {
+        var gcInfo = GC.GetGCMemoryInfo();
+        long totalRam = gcInfo.TotalAvailableMemoryBytes;
+        long usedRam = Process.GetCurrentProcess().WorkingSet64;
+        long availableRam = totalRam - usedRam;
+        long budget = (long)(availableRam * 0.85);
+
+        // Estimate avg sample size from first 100 samples
         await using var scope = _scopeFactory.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<MelShardsContext>();
 
-        // Load all trainable sample IDs, shuffle, then fetch in batches
+        var probe = await db.Samples
+            .Where(s => s.Trainable)
+            .Take(100)
+            .Select(s => (int)s.MelData.Length)
+            .ToListAsync(ct);
+
+        // MelData + TokenIds (~50 bytes overhead each) + object overhead (~200 bytes)
+        long avgSampleBytes = probe.Count > 0 ? (long)probe.Average() + 250 : 100_000;
+        int maxSamples = (int)Math.Min(totalSamples, budget / avgSampleBytes);
+        maxSamples = Math.Max(maxSamples, _config.BatchSize); // at least one batch
+
+        _logger.LogInformation("RAM budget: {BudgetMB}MB, avg sample ~{AvgKB}KB -> loading {Count}/{Total} samples",
+            budget / (1024 * 1024), avgSampleBytes / 1024, maxSamples, totalSamples);
+
+        // Load all IDs, shuffle, take what fits
         var ids = await db.Samples
             .Where(s => s.Trainable)
             .Select(s => s.Id)
             .ToListAsync(ct);
 
-        // Fisher-Yates shuffle
         var rng = new Random();
         for (int i = ids.Count - 1; i > 0; i--)
         {
@@ -304,18 +321,100 @@ public class Worker : BackgroundService
             (ids[i], ids[j]) = (ids[j], ids[i]);
         }
 
-        for (int offset = 0; offset < ids.Count; offset += batchSize)
+        var selectedIds = ids.Take(maxSamples).ToList();
+
+        // Bulk load in chunks of 5000 to avoid query parameter limits
+        var pool = new List<Sample>(maxSamples);
+        const int chunkSize = 5000;
+        for (int i = 0; i < selectedIds.Count; i += chunkSize)
         {
-            if (ct.IsCancellationRequested) yield break;
-
-            var batchIds = ids.Skip(offset).Take(batchSize).ToList();
+            if (ct.IsCancellationRequested) break;
+            var chunk = selectedIds.Skip(i).Take(chunkSize).ToList();
             var samples = await db.Samples
-                .Where(s => batchIds.Contains(s.Id))
+                .Where(s => chunk.Contains(s.Id))
+                .AsNoTracking()
                 .ToListAsync(ct);
-
-            if (samples.Count > 0)
-                yield return samples;
+            pool.AddRange(samples);
         }
+
+        // Final shuffle of the loaded pool
+        for (int i = pool.Count - 1; i > 0; i--)
+        {
+            int j = rng.Next(i + 1);
+            (pool[i], pool[j]) = (pool[j], pool[i]);
+        }
+
+        _logger.LogInformation("Loaded {Count} samples into RAM ({MB}MB)",
+            pool.Count, GC.GetTotalMemory(false) / (1024 * 1024));
+
+        return pool;
+    }
+
+    private static SystemMetrics CollectMetrics()
+    {
+        var proc = Process.GetCurrentProcess();
+        var gcInfo = GC.GetGCMemoryInfo();
+
+        var metrics = new SystemMetrics
+        {
+            RamUsedMb = proc.WorkingSet64 / (1024.0 * 1024.0),
+            RamTotalMb = gcInfo.TotalAvailableMemoryBytes / (1024.0 * 1024.0),
+            CpuPercent = GetCpuPercent(proc),
+        };
+
+        if (cuda.is_available())
+        {
+            try
+            {
+                var psi = new ProcessStartInfo("nvidia-smi",
+                    "--query-gpu=name,memory.used,memory.total,utilization.gpu --format=csv,noheader,nounits")
+                {
+                    RedirectStandardOutput = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                };
+                using var p = Process.Start(psi);
+                if (p is not null)
+                {
+                    var output = p.StandardOutput.ReadToEnd().Trim();
+                    p.WaitForExit(2000);
+                    var parts = output.Split(',', StringSplitOptions.TrimEntries);
+                    if (parts.Length >= 4)
+                    {
+                        metrics.GpuName = parts[0];
+                        if (double.TryParse(parts[1], out var memUsed))
+                            metrics.GpuMemUsedMb = memUsed;
+                        if (double.TryParse(parts[2], out var memTotal))
+                            metrics.GpuMemTotalMb = memTotal;
+                        if (double.TryParse(parts[3], out var util))
+                            metrics.GpuUtilPercent = util;
+                    }
+                }
+            }
+            catch { }
+        }
+
+        return metrics;
+    }
+
+    private static double? _lastCpuTime;
+    private static DateTime _lastCpuCheck = DateTime.MinValue;
+
+    private static double GetCpuPercent(Process proc)
+    {
+        var now = DateTime.UtcNow;
+        var cpuTime = proc.TotalProcessorTime.TotalMilliseconds;
+        if (_lastCpuTime is null || (now - _lastCpuCheck).TotalSeconds < 0.5)
+        {
+            _lastCpuTime = cpuTime;
+            _lastCpuCheck = now;
+            return 0;
+        }
+        var elapsed = (now - _lastCpuCheck).TotalMilliseconds;
+        var cpuDelta = cpuTime - _lastCpuTime.Value;
+        _lastCpuTime = cpuTime;
+        _lastCpuCheck = now;
+        return Math.Min(100, cpuDelta / elapsed / Environment.ProcessorCount * 100);
     }
 
     private async Task SaveCheckpointAsync(
@@ -435,13 +534,16 @@ public class Worker : BackgroundService
         await using var scope = _scopeFactory.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<MelShardsContext>();
 
+        string? metricsJson = LatestMetrics is not null ? JsonSerializer.Serialize(LatestMetrics) : null;
+
         await db.TrainingRuns
             .Where(r => r.Id == runId)
             .ExecuteUpdateAsync(s => s
                 .SetProperty(r => r.CurrentEpoch, epoch)
                 .SetProperty(r => r.CurrentBatch, batch)
                 .SetProperty(r => r.TotalBatches, totalBatches)
-                .SetProperty(r => r.CurrentLoss, loss),
+                .SetProperty(r => r.CurrentLoss, loss)
+                .SetProperty(r => r.MetricsJson, metricsJson),
             ct);
     }
 

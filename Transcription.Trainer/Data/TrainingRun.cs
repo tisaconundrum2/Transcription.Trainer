@@ -27,6 +27,8 @@ public partial class TrainingRun
 
     public double? CurrentLoss { get; set; }
 
+    public string? MetricsJson { get; set; }
+
     public double? BestLoss { get; set; }
 
     public string? Status { get; set; }
