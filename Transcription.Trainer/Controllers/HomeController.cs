@@ -88,11 +88,19 @@ public class HomeController : Controller
         {
             var job = await GetJobResourceAsync();
 
-            // Prevent duplicate runs
+            // Stop any running executions before starting a new one
+            var stopped = new List<string>();
             await foreach (var exec in job.GetContainerAppJobExecutions())
             {
                 if (exec.Data.Status?.ToString() is "Running" or "Processing" or "Unknown")
-                    return Conflict(new { error = $"Job {exec.Data.Name} is already running" });
+                {
+                    try
+                    {
+                        await exec.StopExecutionJobAsync(Azure.WaitUntil.Started);
+                        stopped.Add(exec.Data.Name);
+                    }
+                    catch { }
+                }
             }
 
             // Build execution template with config overrides as env vars
@@ -110,7 +118,8 @@ public class HomeController : Controller
             }
 
             var operation = await job.StartAsync(Azure.WaitUntil.Started, template);
-            return Ok(new { message = "Training job started", hasCompleted = operation.HasCompleted });
+            var stoppedMsg = stopped.Count > 0 ? $" (stopped {string.Join(", ", stopped)})" : "";
+            return Ok(new { message = $"Training job started{stoppedMsg}", hasCompleted = operation.HasCompleted });
         }
         catch (Exception ex)
         {
