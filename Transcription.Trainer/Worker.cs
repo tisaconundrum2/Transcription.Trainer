@@ -84,11 +84,33 @@ public class Worker : BackgroundService
 
                 var (melTensor, melLengths, targetTensor, targetLengths) = PrepareBatch(currentBatch, device);
 
+                // Diagnostic logging on first batch
+                if (batchCount == 0)
+                {
+                    _logger.LogInformation("DIAG mel: shape={Shape} min={Min:F4} max={Max:F4} mean={Mean:F4} hasNaN={Nan}",
+                        string.Join("x", melTensor.shape), melTensor.min().item<float>(), melTensor.max().item<float>(),
+                        melTensor.mean().item<float>(), melTensor.isnan().any().item<bool>());
+                    _logger.LogInformation("DIAG melLens: {Lens}", string.Join(",", melLengths.data<long>().ToArray().Take(8)));
+                    _logger.LogInformation("DIAG targetLens: {Lens}", string.Join(",", targetLengths.data<long>().ToArray().Take(8)));
+                    _logger.LogInformation("DIAG targets min={Min} max={Max} count={Count}",
+                        targetTensor.min().item<int>(), targetTensor.max().item<int>(), targetTensor.shape[0]);
+                }
+
                 var logProbs = model.forward(melTensor);
                 var outputLengths = model.GetOutputLengths(melLengths).to(ScalarType.Int32);
 
                 var maxT = (int)logProbs.shape[0];
                 outputLengths = outputLengths.clamp(max: maxT);
+
+                // Diagnostic logging on first batch
+                if (batchCount == 0)
+                {
+                    _logger.LogInformation("DIAG logProbs: shape={Shape} min={Min:F4} max={Max:F4} hasNaN={Nan} hasInf={Inf}",
+                        string.Join("x", logProbs.shape), logProbs.min().item<float>(), logProbs.max().item<float>(),
+                        logProbs.isnan().any().item<bool>(), logProbs.isinf().any().item<bool>());
+                    _logger.LogInformation("DIAG outputLens: {Lens} maxT={MaxT}",
+                        string.Join(",", outputLengths.data<int>().ToArray().Take(8)), maxT);
+                }
 
                 var loss = ctcLoss.forward(logProbs, targetTensor, outputLengths, targetLengths.to(ScalarType.Int32));
 
