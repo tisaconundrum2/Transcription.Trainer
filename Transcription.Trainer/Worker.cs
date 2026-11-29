@@ -65,6 +65,12 @@ public class Worker : BackgroundService
         var allIds = await LoadShuffledIdsAsync(stoppingToken);
         int poolWindowOffset = 0;
 
+        // Load first pool synchronously (unavoidable cold start)
+        var (pool, nextWindowOffset) = await LoadSamplePoolAsync(allIds, poolWindowOffset, stoppingToken);
+        poolWindowOffset = nextWindowOffset;
+        Task<(List<Sample> pool, int nextOffset)>? prefetchTask = null;
+        int prefetchTriggerBatch = (int)(pool.Count / _config.BatchSize * 0.9);
+
         for (int epoch = startEpoch; epoch <= _config.Epochs && !stoppingToken.IsCancellationRequested; epoch++)
         {
             model.train();
@@ -75,19 +81,17 @@ public class Worker : BackgroundService
             foreach (var pg in optimizer.ParamGroups)
                 pg.LearningRate = lr;
 
-            // Rotate the ID window so each epoch covers a different slice of the dataset
-            var (pool, newOffset) = await LoadSamplePoolAsync(allIds, poolWindowOffset, stoppingToken);
-            poolWindowOffset = newOffset;
-            if (poolWindowOffset >= allIds.Count)
-            {
-                // Reshuffle when we've cycled through all samples
-                ShuffleInPlace(allIds);
-                poolWindowOffset = 0;
-            }
             int poolOffset = 0;
 
             while (poolOffset < pool.Count && !stoppingToken.IsCancellationRequested)
             {
+                // At 90% through pool, start prefetching next window in background
+                if (prefetchTask is null && batchCount >= prefetchTriggerBatch)
+                {
+                    var capturedOffset = poolWindowOffset;
+                    prefetchTask = Task.Run(() => LoadSamplePoolAsync(allIds, capturedOffset, stoppingToken));
+                    _logger.LogInformation("Prefetch started at batch {Batch}/{Trigger}", batchCount, prefetchTriggerBatch);
+                }
                 var currentBatch = pool.GetRange(poolOffset, Math.Min(_config.BatchSize, pool.Count - poolOffset));
 
                 using var scope = NewDisposeScope();
@@ -189,8 +193,6 @@ public class Worker : BackgroundService
                 poolOffset += _config.BatchSize;
             }
 
-            pool.Clear();
-
             var avgLoss = batchCount > 0 ? epochLoss / batchCount : 0;
             _logger.LogInformation("Epoch {Epoch}/{Total} complete — avg loss={Loss:F4} lr={Lr:E2}",
                 epoch, _config.Epochs, avgLoss, lr);
@@ -202,6 +204,30 @@ public class Worker : BackgroundService
                 batchCount, batchCount * _config.BatchSize, isBest, stoppingToken);
 
             await UpdateRunStatusAsync(runId, "running", epoch, bestLoss, stoppingToken);
+
+            // Swap to prefetched pool for next epoch
+            pool.Clear();
+            if (prefetchTask is not null)
+            {
+                var (nextPool, nextOffset) = await prefetchTask;
+                pool = nextPool;
+                poolWindowOffset = nextOffset;
+                prefetchTask = null;
+            }
+            else
+            {
+                // Prefetch didn't trigger (pool too small) — load synchronously
+                var (nextPool, nextOffset) = await LoadSamplePoolAsync(allIds, poolWindowOffset, stoppingToken);
+                pool = nextPool;
+                poolWindowOffset = nextOffset;
+            }
+
+            if (poolWindowOffset >= allIds.Count)
+            {
+                ShuffleInPlace(allIds);
+                poolWindowOffset = 0;
+            }
+            prefetchTriggerBatch = (int)(pool.Count / _config.BatchSize * 0.9);
         }
 
         var finalStatus = stoppingToken.IsCancellationRequested ? "stopped" : "completed";
