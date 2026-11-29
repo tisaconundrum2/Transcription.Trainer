@@ -112,7 +112,40 @@ public class Worker : BackgroundService
                         string.Join(",", outputLengths.data<int>().ToArray().Take(8)), maxT);
                 }
 
-                var loss = ctcLoss.forward(logProbs, targetTensor, outputLengths, targetLengths.to(ScalarType.Int32));
+                // Filter out samples where CTC constraint is violated: output_len must be >= target_len
+                var tgtLens32 = targetLengths.to(ScalarType.Int32);
+                var validMask = outputLengths.ge(tgtLens32);
+                if (!validMask.all().item<bool>())
+                {
+                    var validCount = validMask.sum().item<int>();
+                    if (validCount == 0)
+                    {
+                        batchCount++;
+                        currentBatch = await prefetchTask;
+                        continue;
+                    }
+                    // CTC uses flat targets — recompute for valid samples only
+                    var validIdx = validMask.nonzero().squeeze(-1);
+                    logProbs = logProbs.index_select(1, validIdx);
+                    outputLengths = outputLengths.index_select(0, validIdx);
+                    tgtLens32 = tgtLens32.index_select(0, validIdx);
+                    // Rebuild flat targets for valid samples
+                    var validIndices = validIdx.data<long>().ToArray();
+                    var allTgtLens = targetLengths.data<long>().ToArray();
+                    var allTargetData = targetTensor.data<int>().ToArray();
+                    var newTargets = new List<int>();
+                    long offset = 0;
+                    for (int si = 0; si < allTgtLens.Length; si++)
+                    {
+                        if (validIndices.Contains(si))
+                            for (int ti = 0; ti < allTgtLens[si]; ti++)
+                                newTargets.Add(allTargetData[offset + ti]);
+                        offset += allTgtLens[si];
+                    }
+                    targetTensor = tensor(newTargets.ToArray(), dtype: ScalarType.Int32).to(device);
+                }
+
+                var loss = ctcLoss.forward(logProbs, targetTensor, outputLengths, tgtLens32);
 
                 optimizer.zero_grad();
                 loss.backward();
