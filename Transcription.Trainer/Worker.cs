@@ -90,7 +90,7 @@ public class Worker : BackgroundService
                 epochLoss += loss.item<float>();
                 batchCount++;
 
-                if (batchCount % 50 == 0)
+                if (batchCount <= 3 || batchCount % 50 == 0)
                     _logger.LogInformation("Epoch {Epoch} batch {Batch}/{Total} loss={Loss:F4}",
                         epoch, batchCount, stepsPerEpoch, loss.item<float>());
             }
