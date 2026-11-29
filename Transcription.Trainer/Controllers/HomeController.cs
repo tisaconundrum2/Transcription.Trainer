@@ -104,6 +104,22 @@ public class HomeController : Controller
         }
     }
 
+    [HttpPost("/api/training/stop/{executionName}")]
+    public async Task<IActionResult> StopTrainingJob(string executionName)
+    {
+        try
+        {
+            var job = await GetJobResourceAsync();
+            var execution = (await job.GetContainerAppJobExecutionAsync(executionName)).Value;
+            await execution.DeleteAsync(Azure.WaitUntil.Started);
+            return Ok(new { message = $"Stopped {executionName}" });
+        }
+        catch (Exception ex)
+        {
+            return StatusCode(500, new { error = ex.Message });
+        }
+    }
+
     [HttpGet("/api/training/job-status")]
     public async Task<IActionResult> GetJobStatus()
     {

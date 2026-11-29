@@ -58,7 +58,7 @@
             <div class="card-header">Recent Executions</div>
             <div class="card-body" style="max-height:180px;overflow-y:auto;">
                 <table class="table table-sm mb-0" id="execTable">
-                    <thead><tr><th>Name</th><th>Status</th><th>Started</th></tr></thead>
+                    <thead><tr><th>Name</th><th>Status</th><th>Started</th><th></th></tr></thead>
                     <tbody></tbody>
                 </table>
             </div>
@@ -205,6 +205,23 @@
                 Math.min(...data.map(d => d.trainLoss)).toFixed(4);
         }
 
+        async function stopJob(name) {
+            if (!confirm(`Stop execution ${name}?`)) return;
+            try {
+                const res = await fetch(`/api/training/stop/${name}`, { method: 'POST' });
+                const data = await res.json();
+                const log = document.getElementById('jobLog');
+                if (res.ok) {
+                    log.innerHTML = `<div class="text-warning">⏹ ${data.message}</div>` + log.innerHTML;
+                } else {
+                    log.innerHTML = `<div class="text-danger">✗ ${data.error}</div>` + log.innerHTML;
+                }
+                refreshJobStatus();
+            } catch (e) {
+                document.getElementById('jobLog').innerHTML = `<div class="text-danger">✗ ${e.message}</div>`;
+            }
+        }
+
         async function startJob() {
             const btn = document.getElementById('btnStart');
             const text = document.getElementById('btnStartText');
@@ -258,9 +275,15 @@
                 tbody.innerHTML = execs.slice(0, 5).map(e => {
                     const s = e.properties?.status || e.status || '?';
                     const name = e.name || '—';
-                    const started = e.properties?.startTime
-                        ? new Date(e.properties.startTime).toLocaleString() : '—';
-                    return `<tr><td>${name}</td><td>${s}</td><td>${started}</td></tr>`;
+                    const started = e.startTime
+                        ? new Date(e.startTime).toLocaleString()
+                        : e.properties?.startTime
+                            ? new Date(e.properties.startTime).toLocaleString() : '—';
+                    const canStop = ['Running', 'Unknown', 'Processing'].includes(s);
+                    const stopBtn = canStop
+                        ? `<button class="btn btn-sm btn-outline-danger" onclick="stopJob('${name}')">Stop</button>`
+                        : '';
+                    return `<tr><td>${name}</td><td>${s}</td><td>${started}</td><td>${stopBtn}</td></tr>`;
                 }).join('');
             } catch { }
 
