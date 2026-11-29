@@ -147,12 +147,20 @@ public class Worker : BackgroundService
 
                 var loss = ctcLoss.forward(logProbs, targetTensor, outputLengths, tgtLens32);
 
+                var lossVal = loss.item<float>();
+                if (float.IsNaN(lossVal) || float.IsInfinity(lossVal))
+                {
+                    batchCount++;
+                    currentBatch = await prefetchTask;
+                    continue;
+                }
+
                 optimizer.zero_grad();
                 loss.backward();
                 nn.utils.clip_grad_norm_(model.parameters(), 5.0);
                 optimizer.step();
 
-                epochLoss += loss.item<float>();
+                epochLoss += lossVal;
                 batchCount++;
 
                 if (batchCount <= 3 || batchCount % 50 == 0)
