@@ -262,10 +262,9 @@ public class Worker : BackgroundService
         int melBins = _config.NMels;
         int batchSize = samples.Count;
 
-        // Padded mel: (B, melBins, maxFrames)
-        var melData = zeros(batchSize, melBins, maxFrames);
+        // Build padded mel as flat C# array — avoids per-element TorchSharp interop
+        var flatMel = new float[batchSize * melBins * maxFrames];
         var melLens = new long[batchSize];
-
         var allTargets = new List<int>();
         var targetLens = new long[batchSize];
 
@@ -275,39 +274,32 @@ public class Worker : BackgroundService
             var sampleBins = (int)s.MelBins;
             var sampleFrames = (int)s.Frames;
 
-            // MelData is float32 packed as bytes: 4 bytes per float
             var floatCount = s.MelData.Length / 4;
             var floats = new float[floatCount];
             Buffer.BlockCopy(s.MelData, 0, floats, 0, s.MelData.Length);
 
-            // Reshape to (sampleBins, sampleFrames) and copy into padded tensor
-            // Handle case where sample mel_bins differs from config
             var copyBins = Math.Min(sampleBins, melBins);
             var copyFrames = Math.Min(sampleFrames, maxFrames);
+            var batchOffset = i * melBins * maxFrames;
             for (int b = 0; b < copyBins; b++)
-                for (int f = 0; f < copyFrames; f++)
-                {
-                    var srcIdx = b * sampleFrames + f;
-                    if (srcIdx < floatCount)
-                        melData[i, b, f] = floats[srcIdx];
-                }
+            {
+                var srcRow = b * sampleFrames;
+                var dstRow = batchOffset + b * maxFrames;
+                var count = Math.Min(copyFrames, floatCount - srcRow);
+                if (count > 0)
+                    Array.Copy(floats, srcRow, flatMel, dstRow, count);
+            }
 
             melLens[i] = sampleFrames;
-
-            // Token IDs from DB
-            var tokens = s.TokenIds;
-            allTargets.AddRange(tokens);
-            targetLens[i] = tokens.Count;
+            allTargets.AddRange(s.TokenIds);
+            targetLens[i] = s.TokenIds.Count;
         }
 
-        // Per-utterance normalization (zero mean, unit variance) — matches Python pipeline
-        for (int i = 0; i < batchSize; i++)
-        {
-            var utt = melData[i];
-            var mean = utt.mean();
-            var std = utt.std() + 1e-6f;
-            melData[i] = (utt - mean) / std;
-        }
+        // Single tensor creation from flat array, then normalize on GPU
+        var melData = tensor(flatMel, [batchSize, melBins, maxFrames]);
+        var mean = melData.mean([1, 2], keepdim: true);
+        var std = melData.std([1, 2], keepdim: true) + 1e-6f;
+        melData = (melData - mean) / std;
 
         var melTensor = melData.to(device);
         var melLengths = tensor(melLens, dtype: ScalarType.Int64).to(device);
