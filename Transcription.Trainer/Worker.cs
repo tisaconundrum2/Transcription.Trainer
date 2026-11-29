@@ -71,8 +71,11 @@ public class Worker : BackgroundService
         var allIds = await LoadShuffledIdsAsync(stoppingToken);
         int poolWindowOffset = 0;
 
-        // Load first pool synchronously (unavoidable cold start)
-        var (pool, nextWindowOffset) = await LoadSamplePoolAsync(allIds, poolWindowOffset, stoppingToken);
+        // Compute pool size once from initial RAM budget, reuse for all subsequent loads
+        int poolSize = ComputePoolSize(totalSamples);
+        _logger.LogInformation("Pool size: {PoolSize} samples per window", poolSize);
+
+        var (pool, nextWindowOffset) = await LoadSamplePoolAsync(allIds, poolWindowOffset, poolSize, stoppingToken);
         poolWindowOffset = nextWindowOffset;
         Task<(List<Sample> pool, int nextOffset)>? prefetchTask = null;
         int prefetchTriggerBatch = (int)(pool.Count / _config.BatchSize * 0.9);
@@ -82,6 +85,7 @@ public class Worker : BackgroundService
             model.train();
             double epochLoss = 0;
             int batchCount = 0;
+            int validBatchCount = 0;
 
             var lr = GetLearningRate(epoch);
             foreach (var pg in optimizer.ParamGroups)
@@ -95,7 +99,8 @@ public class Worker : BackgroundService
                 if (prefetchTask is null && batchCount >= prefetchTriggerBatch)
                 {
                     var capturedOffset = poolWindowOffset;
-                    prefetchTask = Task.Run(() => LoadSamplePoolAsync(allIds, capturedOffset, stoppingToken));
+                    var capturedSize = poolSize;
+                    prefetchTask = Task.Run(() => LoadSamplePoolAsync(allIds, capturedOffset, capturedSize, stoppingToken));
                     _logger.LogInformation("Prefetch started at batch {Batch}/{Trigger}", batchCount, prefetchTriggerBatch);
                 }
                 var currentBatch = pool.GetRange(poolOffset, Math.Min(_config.BatchSize, pool.Count - poolOffset));
@@ -182,6 +187,7 @@ public class Worker : BackgroundService
 
                 epochLoss += lossVal;
                 batchCount++;
+                validBatchCount++;
 
                 if (batchCount <= 3 || batchCount % 50 == 0)
                 {
@@ -199,11 +205,14 @@ public class Worker : BackgroundService
                 poolOffset += _config.BatchSize;
             }
 
-            var avgLoss = batchCount > 0 ? epochLoss / batchCount : 0;
+            var avgLoss = validBatchCount > 0 ? epochLoss / validBatchCount : double.NaN;
             _logger.LogInformation("Epoch {Epoch}/{Total} complete — avg loss={Loss:F4} lr={Lr:E2}",
                 epoch, _config.Epochs, avgLoss, lr);
 
-            bool isBest = avgLoss < bestLoss;
+            _logger.LogInformation("Epoch {Epoch} stats: {Valid}/{Total} valid batches",
+                epoch, validBatchCount, batchCount);
+
+            bool isBest = !double.IsNaN(avgLoss) && avgLoss < bestLoss;
             if (isBest) bestLoss = avgLoss;
 
             await SaveCheckpointAsync(model, optimizer, runId, epoch, avgLoss, lr,
@@ -222,8 +231,7 @@ public class Worker : BackgroundService
             }
             else
             {
-                // Prefetch didn't trigger (pool too small) — load synchronously
-                var (nextPool, nextOffset) = await LoadSamplePoolAsync(allIds, poolWindowOffset, stoppingToken);
+                var (nextPool, nextOffset) = await LoadSamplePoolAsync(allIds, poolWindowOffset, poolSize, stoppingToken);
                 pool = nextPool;
                 poolWindowOffset = nextOffset;
             }
@@ -340,35 +348,30 @@ public class Worker : BackgroundService
         }
     }
 
-    /// <summary>Load a sliding window of samples that fits in 85% of available RAM.</summary>
-    private async Task<(List<Sample> pool, int nextOffset)> LoadSamplePoolAsync(
-        List<string> allIds, int windowOffset, CancellationToken ct)
+    private int ComputePoolSize(int totalSamples)
     {
         var gcInfo = GC.GetGCMemoryInfo();
         long totalRam = gcInfo.TotalAvailableMemoryBytes;
         long usedRam = Process.GetCurrentProcess().WorkingSet64;
         long availableRam = totalRam - usedRam;
         long budget = (long)(availableRam * 0.85);
+        // ~100KB avg sample + overhead
+        long avgSampleBytes = 100_000 + 250;
+        int maxSamples = (int)Math.Min(totalSamples, budget / avgSampleBytes);
+        return Math.Max(maxSamples, _config.BatchSize);
+    }
 
+    private async Task<(List<Sample> pool, int nextOffset)> LoadSamplePoolAsync(
+        List<string> allIds, int windowOffset, int maxSamples, CancellationToken ct)
+    {
         await using var scope = _scopeFactory.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<MelShardsContext>();
-
-        var probe = await db.Samples
-            .Where(s => s.Trainable)
-            .Take(100)
-            .Select(s => (int)s.MelData.Length)
-            .ToListAsync(ct);
-
-        long avgSampleBytes = probe.Count > 0 ? (long)probe.Average() + 250 : 100_000;
-        int maxSamples = (int)Math.Min(allIds.Count, budget / avgSampleBytes);
-        maxSamples = Math.Max(maxSamples, _config.BatchSize);
 
         int nextOffset = windowOffset + maxSamples;
 
         _logger.LogInformation(
-            "RAM budget: {BudgetMB}MB, avg sample ~{AvgKB}KB -> loading {Count}/{Total} samples (window {Start}-{End})",
-            budget / (1024 * 1024), avgSampleBytes / 1024, maxSamples, allIds.Count,
-            windowOffset, (windowOffset + maxSamples - 1) % allIds.Count);
+            "Loading {Count}/{Total} samples (window {Start}-{End})",
+            maxSamples, allIds.Count, windowOffset, (windowOffset + maxSamples - 1) % allIds.Count);
 
         var pool = await db.Samples
             .Where(s => s.Trainable)
