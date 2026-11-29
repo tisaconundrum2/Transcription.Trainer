@@ -110,8 +110,8 @@ public class HomeController : Controller
         try
         {
             var job = await GetJobResourceAsync();
-            await job.StopMultipleExecutionsAsync(Azure.WaitUntil.Started,
-                new ContainerAppJobExecutionNamesCollection([executionName]));
+            var execution = (await job.GetContainerAppJobExecutionAsync(executionName)).Value;
+            await execution.StopExecutionJobAsync(Azure.WaitUntil.Started);
             return Ok(new { message = $"Stopped {executionName}" });
         }
         catch (Exception ex)
