@@ -13,16 +13,19 @@ public class Worker : BackgroundService
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILogger<Worker> _logger;
     private readonly GrassmannConfig _config;
+    private readonly Logging.TrainingDbLoggerProvider? _dbLogProvider;
 
     // Latest metrics snapshot, read by the metrics API
     internal static SystemMetrics? LatestMetrics;
 
-    public Worker(IServiceScopeFactory scopeFactory, ILogger<Worker> logger, IConfiguration configuration)
+    public Worker(IServiceScopeFactory scopeFactory, ILogger<Worker> logger, IConfiguration configuration,
+        Logging.TrainingDbLoggerProvider? dbLogProvider = null)
     {
         _scopeFactory = scopeFactory;
         _logger = logger;
         _config = new GrassmannConfig();
         configuration.GetSection("Training").Bind(_config);
+        _dbLogProvider = dbLogProvider;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -54,6 +57,9 @@ public class Worker : BackgroundService
 
         if (runId == 0)
             runId = await CreateTrainingRunAsync(stoppingToken);
+
+        if (_dbLogProvider is not null)
+            _dbLogProvider.RunId = runId;
 
         await UpdateRunStatusAsync(runId, "running", startEpoch, bestLoss, stoppingToken);
 

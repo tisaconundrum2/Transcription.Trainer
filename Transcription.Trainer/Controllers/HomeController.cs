@@ -220,61 +220,56 @@ public class HomeController : Controller
     }
 
     [HttpGet("/api/training/logs/stream")]
-    public async Task GetLogStream()
+    public async Task GetLogStream([FromQuery] int? runId = null)
     {
         Response.ContentType = "text/event-stream";
-        var writer = Response.BodyWriter;
 
         try
         {
-            var subId = _config["Azure:SubscriptionId"]!;
-            var rg = _config["Azure:ResourceGroup"] ?? "rg-transcription-trainer";
-            var jobName = _config["Azure:WorkerJobName"] ?? "trainer-worker";
+            // Resolve runId: use provided, or default to latest
+            if (runId is null)
+            {
+                await using var initScope = HttpContext.RequestServices.CreateAsyncScope();
+                var initDb = initScope.ServiceProvider.GetRequiredService<MelShardsContext>();
+                runId = await initDb.TrainingRuns
+                    .OrderByDescending(r => r.StartedAt)
+                    .Select(r => (int?)r.Id)
+                    .FirstOrDefaultAsync(HttpContext.RequestAborted);
+            }
 
-            // Poll training_runs for log-like progress from the DB
-            var lastCheckpointId = 0;
-            var lastRunEpoch = 0;
-            var lastBatch = 0;
+            if (runId is null) return;
+
+            long lastLogId = 0;
 
             while (!HttpContext.RequestAborted.IsCancellationRequested)
             {
                 await using var scope = HttpContext.RequestServices.CreateAsyncScope();
                 var db = scope.ServiceProvider.GetRequiredService<MelShardsContext>();
 
-                var run = await db.TrainingRuns
-                    .OrderByDescending(r => r.StartedAt)
-                    .FirstOrDefaultAsync(HttpContext.RequestAborted);
-
-                if (run is not null && (run.CurrentEpoch != lastRunEpoch || run.CurrentBatch != lastBatch))
-                {
-                    lastRunEpoch = run.CurrentEpoch ?? 0;
-                    lastBatch = run.CurrentBatch ?? 0;
-                    var pct = run.TotalBatches > 0 ? (100.0 * (run.CurrentBatch ?? 0) / run.TotalBatches.Value).ToString("F1") : "?";
-                    var msg = $"data: {{\"time\":\"{DateTime.UtcNow:HH:mm:ss}\",\"level\":\"info\",\"msg\":\"Epoch {run.CurrentEpoch} batch {run.CurrentBatch}/{run.TotalBatches} ({pct}%) loss={run.CurrentLoss?.ToString("F4") ?? "—"}\"}}\n\n";
-                    await Response.WriteAsync(msg, HttpContext.RequestAborted);
-                    await Response.Body.FlushAsync(HttpContext.RequestAborted);
-                }
-
-                var newCheckpoints = await db.Checkpoints
-                    .Where(c => c.Id > lastCheckpointId)
-                    .OrderBy(c => c.Id)
-                    .Select(c => new { c.Id, c.Epoch, c.TrainLoss, c.LearningRate, c.IsBest, c.BatchesTrained })
+                var logs = await db.TrainingLogs
+                    .Where(l => l.TrainingRunId == runId && l.Id > lastLogId)
+                    .OrderBy(l => l.Id)
+                    .Take(100)
+                    .Select(l => new { l.Id, l.Timestamp, l.Level, l.Message })
                     .ToListAsync(HttpContext.RequestAborted);
 
-                foreach (var cp in newCheckpoints)
+                foreach (var log in logs)
                 {
-                    lastCheckpointId = cp.Id;
-                    var best = cp.IsBest ? " ★ BEST" : "";
-                    var msg = $"data: {{\"time\":\"{DateTime.UtcNow:HH:mm:ss}\",\"level\":\"checkpoint\",\"msg\":\"Checkpoint epoch {cp.Epoch}: loss={cp.TrainLoss:F4} lr={cp.LearningRate:E2} batches={cp.BatchesTrained}{best}\"}}\n\n";
+                    lastLogId = log.Id;
+                    var color = log.Level == "Warning" ? "warning" : log.Level == "Error" ? "error" : "info";
+                    var msg = $"data: {{\"time\":\"{log.Timestamp:HH:mm:ss}\",\"level\":\"{color}\",\"msg\":\"{EscapeJson(log.Message)}\"}}\n\n";
                     await Response.WriteAsync(msg, HttpContext.RequestAborted);
                     await Response.Body.FlushAsync(HttpContext.RequestAborted);
                 }
 
-                await Task.Delay(5000, HttpContext.RequestAborted);
+                await Task.Delay(3000, HttpContext.RequestAborted);
             }
         }
         catch (OperationCanceledException) { }
     }
+
+    private static string EscapeJson(string s) =>
+        s.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", "\\n").Replace("\r", "");
 
     [HttpGet("/api/training/latest-run")]
     public async Task<IActionResult> GetLatestRun()

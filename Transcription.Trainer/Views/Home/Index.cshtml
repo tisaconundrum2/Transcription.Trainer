@@ -72,7 +72,7 @@
             <div class="card-header">Recent Executions</div>
             <div class="card-body" style="max-height:180px;overflow-y:auto;">
                 <table class="table table-sm mb-0" id="execTable">
-                    <thead><tr><th>Name</th><th>Status</th><th>Started</th><th></th></tr></thead>
+                    <thead><tr><th>Name</th><th>Status</th><th>Started</th><th>Logs</th><th></th></tr></thead>
                     <tbody></tbody>
                 </table>
             </div>
@@ -149,7 +149,10 @@
         <div class="card">
             <div class="card-header d-flex justify-content-between align-items-center">
                 <span>Live Logs</span>
-                <span class="badge bg-secondary" id="logStatus">disconnected</span>
+                <span>
+                    <select class="form-select form-select-sm d-inline-block" id="logRunSelect" style="width:auto;" onchange="switchLogRun(this.value)"></select>
+                    <span class="badge bg-secondary ms-2" id="logStatus">disconnected</span>
+                </span>
             </div>
             <div class="card-body p-0">
                 <pre id="logPanel" style="height:250px;overflow-y:auto;margin:0;padding:12px;background:#1e1e1e;color:#d4d4d4;font-size:12px;font-family:'Cascadia Code',monospace;"></pre>
@@ -353,7 +356,7 @@
                     const stopBtn = canStop
                         ? `<button class="btn btn-sm btn-outline-danger" onclick="stopJob('${name}')">Stop</button>`
                         : '';
-                    return `<tr><td>${name}</td><td>${s}</td><td>${started}</td><td>${stopBtn}</td></tr>`;
+                    return `<tr><td>${name}</td><td>${s}</td><td>${started}</td><td></td><td>${stopBtn}</td></tr>`;
                 }).join('');
             } catch { }
 
@@ -395,10 +398,20 @@
             } catch { }
         }
 
-        function connectLogStream() {
+        let currentLogEs = null;
+        let currentLogRunId = null;
+
+        function connectLogStream(logRunId) {
+            if (currentLogEs) currentLogEs.close();
+            currentLogRunId = logRunId;
+
             const panel = document.getElementById('logPanel');
             const badge = document.getElementById('logStatus');
-            const es = new EventSource('/api/training/logs/stream');
+            panel.innerHTML = '';
+
+            const url = logRunId ? `/api/training/logs/stream?runId=${logRunId}` : '/api/training/logs/stream';
+            const es = new EventSource(url);
+            currentLogEs = es;
 
             es.onopen = () => {
                 badge.textContent = 'connected';
@@ -409,7 +422,7 @@
             es.onmessage = (e) => {
                 try {
                     const d = JSON.parse(e.data);
-                    const color = d.level === 'checkpoint' ? '#4ec9b0' : '#d4d4d4';
+                    const color = d.level === 'warning' ? '#cca700' : d.level === 'error' ? '#f44747' : '#d4d4d4';
                     appendLog(`[${d.time}] ${d.msg}`, color);
                 } catch {
                     appendLog(e.data, '#d4d4d4');
@@ -420,8 +433,29 @@
                 badge.textContent = 'reconnecting...';
                 badge.className = 'badge bg-warning';
                 es.close();
-                setTimeout(connectLogStream, 5000);
+                setTimeout(() => connectLogStream(currentLogRunId), 5000);
             };
+        }
+
+        function switchLogRun(runId) {
+            connectLogStream(runId || null);
+        }
+
+        async function populateLogRunSelect() {
+            try {
+                const res = await fetch('/api/training/runs');
+                const runs = await res.json();
+                const sel = document.getElementById('logRunSelect');
+                const currentVal = sel.value;
+                sel.innerHTML = runs.map(r => {
+                    const label = `${r.runName} (${r.status})`;
+                    return `<option value="${r.id}">${label}</option>`;
+                }).join('');
+                // Keep current selection or default to first (latest)
+                if (currentVal && [...sel.options].some(o => o.value === currentVal)) {
+                    sel.value = currentVal;
+                }
+            } catch {}
         }
 
         function appendLog(text, color = '#d4d4d4') {
@@ -439,8 +473,12 @@
         initCharts();
         refresh();
         refreshJobStatus();
-        connectLogStream();
+        populateLogRunSelect().then(() => {
+            const sel = document.getElementById('logRunSelect');
+            connectLogStream(sel.value || null);
+        });
         setInterval(refresh, 10000);
         setInterval(refreshJobStatus, 15000);
+        setInterval(populateLogRunSelect, 30000);
     </script>
 }

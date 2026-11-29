@@ -24,7 +24,12 @@ if (mode != "worker")
 }
 
 if (mode != "web")
+{
+    builder.Services.AddSingleton<Transcription.Trainer.Logging.TrainingDbLoggerProvider>();
+    builder.Services.AddSingleton<ILoggerProvider>(sp =>
+        sp.GetRequiredService<Transcription.Trainer.Logging.TrainingDbLoggerProvider>());
     builder.Services.AddHostedService<Worker>();
+}
 
 var app = builder.Build();
 

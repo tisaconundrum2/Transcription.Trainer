@@ -175,6 +175,43 @@ namespace Transcription.Trainer.Migrations
                     b.ToTable("shards", (string)null);
                 });
 
+            modelBuilder.Entity("Transcription.Trainer.Data.TrainingLog", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("Level")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("level");
+
+                    b.Property<string>("Message")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("message");
+
+                    b.Property<DateTime>("Timestamp")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("timestamp")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<int>("TrainingRunId")
+                        .HasColumnType("integer")
+                        .HasColumnName("training_run_id");
+
+                    b.HasKey("Id")
+                        .HasName("training_logs_pkey");
+
+                    b.HasIndex("TrainingRunId", "Id");
+
+                    b.ToTable("training_logs", (string)null);
+                });
+
             modelBuilder.Entity("Transcription.Trainer.Data.TrainingRun", b =>
                 {
                     b.Property<int>("Id")
@@ -249,6 +286,17 @@ namespace Transcription.Trainer.Migrations
                 {
                     b.HasOne("Transcription.Trainer.Data.TrainingRun", "TrainingRun")
                         .WithMany("Checkpoints")
+                        .HasForeignKey("TrainingRunId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("TrainingRun");
+                });
+
+            modelBuilder.Entity("Transcription.Trainer.Data.TrainingLog", b =>
+                {
+                    b.HasOne("Transcription.Trainer.Data.TrainingRun", "TrainingRun")
+                        .WithMany()
                         .HasForeignKey("TrainingRunId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
