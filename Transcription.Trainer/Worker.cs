@@ -117,7 +117,7 @@ public class Worker : BackgroundService
                 var validMask = outputLengths.ge(tgtLens32);
                 if (!validMask.all().item<bool>())
                 {
-                    var validCount = validMask.sum().item<int>();
+                    var validCount = (int)validMask.sum().item<long>();
                     if (validCount == 0)
                     {
                         batchCount++;
