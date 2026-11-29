@@ -265,15 +265,17 @@
                 }
 
                 const latest = execs[0];
-                const status = latest.properties?.status || latest.status || 'Unknown';
+                const rawStatus = latest.properties?.status || latest.status || 'Unknown';
+                const status = rawStatus === 'Succeeded' ? 'Finished' : rawStatus;
                 badge.textContent = status;
                 badge.className = 'badge ' + (
                     status === 'Running' ? 'bg-primary' :
-                    status === 'Succeeded' ? 'bg-success' :
+                    status === 'Finished' ? 'bg-secondary' :
                     status === 'Failed' ? 'bg-danger' : 'bg-secondary');
 
                 tbody.innerHTML = execs.slice(0, 5).map(e => {
-                    const s = e.properties?.status || e.status || '?';
+                    const rs = e.properties?.status || e.status || '?';
+                    const s = rs === 'Succeeded' ? 'Finished' : rs;
                     const name = e.name || '—';
                     const started = e.startTime
                         ? new Date(e.startTime).toLocaleString()
