@@ -61,6 +61,10 @@ public class Worker : BackgroundService
         _logger.LogInformation("Trainable samples: {Count}", totalSamples);
         int stepsPerEpoch = (int)Math.Ceiling((double)totalSamples / _config.BatchSize);
 
+        // Pre-shuffle all IDs once; rotate window each epoch so every sample is seen
+        var allIds = await LoadShuffledIdsAsync(stoppingToken);
+        int poolWindowOffset = 0;
+
         for (int epoch = startEpoch; epoch <= _config.Epochs && !stoppingToken.IsCancellationRequested; epoch++)
         {
             model.train();
@@ -71,8 +75,15 @@ public class Worker : BackgroundService
             foreach (var pg in optimizer.ParamGroups)
                 pg.LearningRate = lr;
 
-            // Load as many samples as fit in 85% of system RAM, serve batches from memory
-            var pool = await LoadSamplePoolAsync(totalSamples, stoppingToken);
+            // Rotate the ID window so each epoch covers a different slice of the dataset
+            var (pool, newOffset) = await LoadSamplePoolAsync(allIds, poolWindowOffset, stoppingToken);
+            poolWindowOffset = newOffset;
+            if (poolWindowOffset >= allIds.Count)
+            {
+                // Reshuffle when we've cycled through all samples
+                ShuffleInPlace(allIds);
+                poolWindowOffset = 0;
+            }
             int poolOffset = 0;
 
             while (poolOffset < pool.Count && !stoppingToken.IsCancellationRequested)
@@ -281,8 +292,33 @@ public class Worker : BackgroundService
         return await db.Samples.CountAsync(s => s.Trainable, ct);
     }
 
-    /// <summary>Load as many shuffled samples as fit in 85% of available RAM in a single query.</summary>
-    private async Task<List<Sample>> LoadSamplePoolAsync(int totalSamples, CancellationToken ct)
+    private async Task<List<string>> LoadShuffledIdsAsync(CancellationToken ct)
+    {
+        await using var scope = _scopeFactory.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<MelShardsContext>();
+
+        var ids = await db.Samples
+            .Where(s => s.Trainable)
+            .Select(s => s.Id)
+            .ToListAsync(ct);
+
+        ShuffleInPlace(ids);
+        return ids;
+    }
+
+    private static void ShuffleInPlace<T>(List<T> list)
+    {
+        var rng = new Random();
+        for (int i = list.Count - 1; i > 0; i--)
+        {
+            int j = rng.Next(i + 1);
+            (list[i], list[j]) = (list[j], list[i]);
+        }
+    }
+
+    /// <summary>Load a sliding window of samples that fits in 85% of available RAM.</summary>
+    private async Task<(List<Sample> pool, int nextOffset)> LoadSamplePoolAsync(
+        List<string> allIds, int windowOffset, CancellationToken ct)
     {
         var gcInfo = GC.GetGCMemoryInfo();
         long totalRam = gcInfo.TotalAvailableMemoryBytes;
@@ -290,7 +326,6 @@ public class Worker : BackgroundService
         long availableRam = totalRam - usedRam;
         long budget = (long)(availableRam * 0.85);
 
-        // Estimate avg sample size from first 100 samples
         await using var scope = _scopeFactory.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<MelShardsContext>();
 
@@ -300,30 +335,22 @@ public class Worker : BackgroundService
             .Select(s => (int)s.MelData.Length)
             .ToListAsync(ct);
 
-        // MelData + TokenIds (~50 bytes overhead each) + object overhead (~200 bytes)
         long avgSampleBytes = probe.Count > 0 ? (long)probe.Average() + 250 : 100_000;
-        int maxSamples = (int)Math.Min(totalSamples, budget / avgSampleBytes);
-        maxSamples = Math.Max(maxSamples, _config.BatchSize); // at least one batch
+        int maxSamples = (int)Math.Min(allIds.Count, budget / avgSampleBytes);
+        maxSamples = Math.Max(maxSamples, _config.BatchSize);
 
-        _logger.LogInformation("RAM budget: {BudgetMB}MB, avg sample ~{AvgKB}KB -> loading {Count}/{Total} samples",
-            budget / (1024 * 1024), avgSampleBytes / 1024, maxSamples, totalSamples);
+        // Take a window starting at windowOffset, wrapping around if needed
+        var selectedIds = new List<string>(maxSamples);
+        for (int i = 0; i < maxSamples; i++)
+            selectedIds.Add(allIds[(windowOffset + i) % allIds.Count]);
 
-        // Load all IDs, shuffle, take what fits
-        var ids = await db.Samples
-            .Where(s => s.Trainable)
-            .Select(s => s.Id)
-            .ToListAsync(ct);
+        int nextOffset = windowOffset + maxSamples;
 
-        var rng = new Random();
-        for (int i = ids.Count - 1; i > 0; i--)
-        {
-            int j = rng.Next(i + 1);
-            (ids[i], ids[j]) = (ids[j], ids[i]);
-        }
+        _logger.LogInformation(
+            "RAM budget: {BudgetMB}MB, avg sample ~{AvgKB}KB -> loading {Count}/{Total} samples (window {Start}-{End})",
+            budget / (1024 * 1024), avgSampleBytes / 1024, maxSamples, allIds.Count,
+            windowOffset, (windowOffset + maxSamples - 1) % allIds.Count);
 
-        var selectedIds = ids.Take(maxSamples).ToList();
-
-        // Bulk load in chunks of 5000 to avoid query parameter limits
         var pool = new List<Sample>(maxSamples);
         const int chunkSize = 5000;
         for (int i = 0; i < selectedIds.Count; i += chunkSize)
@@ -337,17 +364,12 @@ public class Worker : BackgroundService
             pool.AddRange(samples);
         }
 
-        // Final shuffle of the loaded pool
-        for (int i = pool.Count - 1; i > 0; i--)
-        {
-            int j = rng.Next(i + 1);
-            (pool[i], pool[j]) = (pool[j], pool[i]);
-        }
+        ShuffleInPlace(pool);
 
         _logger.LogInformation("Loaded {Count} samples into RAM ({MB}MB)",
             pool.Count, GC.GetTotalMemory(false) / (1024 * 1024));
 
-        return pool;
+        return (pool, nextOffset);
     }
 
     private static SystemMetrics CollectMetrics()
