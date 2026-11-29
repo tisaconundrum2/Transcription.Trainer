@@ -27,7 +27,7 @@ public class GrassmannConfig
     // Training
     public float LearningRate { get; set; } = 3e-4f;
     public float WeightDecay { get; set; } = 1e-2f;
-    public int BatchSize { get; set; } = 64;
+    public int BatchSize { get; set; } = 32;
     public int Epochs { get; set; } = 50;
     public int WarmupEpochs { get; set; } = 3;
     public int MaxSeqLen { get; set; } = 2048;
