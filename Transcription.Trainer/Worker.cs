@@ -365,11 +365,6 @@ public class Worker : BackgroundService
         int maxSamples = (int)Math.Min(allIds.Count, budget / avgSampleBytes);
         maxSamples = Math.Max(maxSamples, _config.BatchSize);
 
-        // Take a window starting at windowOffset, wrapping around if needed
-        var selectedIds = new List<string>(maxSamples);
-        for (int i = 0; i < maxSamples; i++)
-            selectedIds.Add(allIds[(windowOffset + i) % allIds.Count]);
-
         int nextOffset = windowOffset + maxSamples;
 
         _logger.LogInformation(
@@ -377,18 +372,13 @@ public class Worker : BackgroundService
             budget / (1024 * 1024), avgSampleBytes / 1024, maxSamples, allIds.Count,
             windowOffset, (windowOffset + maxSamples - 1) % allIds.Count);
 
-        var pool = new List<Sample>(maxSamples);
-        const int chunkSize = 5000;
-        for (int i = 0; i < selectedIds.Count; i += chunkSize)
-        {
-            if (ct.IsCancellationRequested) break;
-            var chunk = selectedIds.Skip(i).Take(chunkSize).ToList();
-            var samples = await db.Samples
-                .Where(s => chunk.Contains(s.Id))
-                .AsNoTracking()
-                .ToListAsync(ct);
-            pool.AddRange(samples);
-        }
+        var pool = await db.Samples
+            .Where(s => s.Trainable)
+            .OrderBy(s => s.Id)
+            .Skip(windowOffset % allIds.Count)
+            .Take(maxSamples)
+            .AsNoTracking()
+            .ToListAsync(ct);
 
         ShuffleInPlace(pool);
 
