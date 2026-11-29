@@ -77,8 +77,6 @@ public class Worker : BackgroundService
 
         var (pool, nextWindowOffset) = await LoadSamplePoolAsync(allIds, poolWindowOffset, poolSize, stoppingToken);
         poolWindowOffset = nextWindowOffset;
-        Task<(List<Sample> pool, int nextOffset)>? prefetchTask = null;
-        int prefetchTriggerBatch = (int)(pool.Count / _config.BatchSize * 0.9);
 
         for (int epoch = startEpoch; epoch <= _config.Epochs && !stoppingToken.IsCancellationRequested; epoch++)
         {
@@ -95,14 +93,7 @@ public class Worker : BackgroundService
 
             while (poolOffset < pool.Count && !stoppingToken.IsCancellationRequested)
             {
-                // At 90% through pool, start prefetching next window in background
-                if (prefetchTask is null && batchCount >= prefetchTriggerBatch)
-                {
-                    var capturedOffset = poolWindowOffset;
-                    var capturedSize = poolSize;
-                    prefetchTask = Task.Run(() => LoadSamplePoolAsync(allIds, capturedOffset, capturedSize, stoppingToken));
-                    _logger.LogInformation("Prefetch started at batch {Batch}/{Trigger}", batchCount, prefetchTriggerBatch);
-                }
+
                 var currentBatch = pool.GetRange(poolOffset, Math.Min(_config.BatchSize, pool.Count - poolOffset));
 
                 using var scope = NewDisposeScope();
@@ -220,28 +211,20 @@ public class Worker : BackgroundService
 
             await UpdateRunStatusAsync(runId, "running", epoch, bestLoss, stoppingToken);
 
-            // Swap to prefetched pool for next epoch
+            // Free current pool before loading next to avoid OOM
             pool.Clear();
-            if (prefetchTask is not null)
-            {
-                var (nextPool, nextOffset) = await prefetchTask;
-                pool = nextPool;
-                poolWindowOffset = nextOffset;
-                prefetchTask = null;
-            }
-            else
-            {
-                var (nextPool, nextOffset) = await LoadSamplePoolAsync(allIds, poolWindowOffset, poolSize, stoppingToken);
-                pool = nextPool;
-                poolWindowOffset = nextOffset;
-            }
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+
+            var (nextPool, nextOffset) = await LoadSamplePoolAsync(allIds, poolWindowOffset, poolSize, stoppingToken);
+            pool = nextPool;
+            poolWindowOffset = nextOffset;
 
             if (poolWindowOffset >= allIds.Count)
             {
                 ShuffleInPlace(allIds);
                 poolWindowOffset = 0;
             }
-            prefetchTriggerBatch = (int)(pool.Count / _config.BatchSize * 0.9);
         }
 
         var finalStatus = stoppingToken.IsCancellationRequested ? "stopped" : "completed";
@@ -303,11 +286,31 @@ public class Worker : BackgroundService
             targetLens[i] = s.TokenIds.Count;
         }
 
-        // Single tensor creation from flat array, then normalize on GPU
+        // Per-utterance normalization excluding zero-padding
+        for (int i = 0; i < batchSize; i++)
+        {
+            int frames = (int)melLens[i];
+            int offset = i * melBins * maxFrames;
+            double sum = 0, sumSq = 0;
+            int count = melBins * frames;
+            for (int b = 0; b < melBins; b++)
+                for (int f = 0; f < frames; f++)
+                {
+                    float v = flatMel[offset + b * maxFrames + f];
+                    sum += v;
+                    sumSq += v * v;
+                }
+            float mean = (float)(sum / count);
+            float std = (float)Math.Sqrt(sumSq / count - mean * mean) + 1e-6f;
+            for (int b = 0; b < melBins; b++)
+                for (int f = 0; f < frames; f++)
+                {
+                    int idx = offset + b * maxFrames + f;
+                    flatMel[idx] = (flatMel[idx] - mean) / std;
+                }
+        }
+
         var melData = tensor(flatMel, [batchSize, melBins, maxFrames]);
-        var mean = melData.mean([1, 2], keepdim: true);
-        var std = melData.std([1, 2], keepdim: true) + 1e-6f;
-        melData = (melData - mean) / std;
 
         var melTensor = melData.to(device);
         var melLengths = tensor(melLens, dtype: ScalarType.Int64).to(device);
