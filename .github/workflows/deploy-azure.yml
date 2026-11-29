@@ -14,6 +14,8 @@ concurrency:
 env:
   REGISTRY: ghcr.io
   IMAGE_PREFIX: ghcr.io/${{ github.repository_owner }}/transcription-trainer
+  # Use the build commit SHA for image tags; fall back to current SHA for workflow_dispatch
+  IMAGE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
   RESOURCE_GROUP: rg-transcription-trainer
   LOCATION: eastus
   ENVIRONMENT: cae-transcription-trainer
@@ -41,7 +43,7 @@ jobs:
             -n trainer-web \
             -g ${{ env.RESOURCE_GROUP }} \
             --environment ${{ env.ENVIRONMENT }} \
-            --image ${{ env.IMAGE_PREFIX }}-web:latest \
+            --image ${{ env.IMAGE_PREFIX }}-web:${{ env.IMAGE_SHA }} \
             --target-port 8080 \
             --ingress external \
             --min-replicas 1 \
@@ -58,7 +60,7 @@ jobs:
           az containerapp update \
             -n trainer-web \
             -g ${{ env.RESOURCE_GROUP }} \
-            --image ${{ env.IMAGE_PREFIX }}-web:latest \
+            --image ${{ env.IMAGE_PREFIX }}-web:${{ env.IMAGE_SHA }} \
             --set-env-vars \
               "RUN_MODE=web" \
               "ConnectionStrings__DefaultConnection=${{ secrets.DB_CONNECTION_STRING }}"
@@ -72,13 +74,8 @@ jobs:
 
       - name: Update training worker job image
         run: |
-          echo "Checking subscription context..."
-          az account show --query "{sub:id, name:name}" -o table
-          echo "Listing jobs in fetchit-speech-to-text..."
-          az containerapp job list -g fetchit-speech-to-text --subscription ${{ secrets.AZURE_SUBSCRIPTION_ID }} --query "[].name" -o tsv || echo "FAILED to list jobs"
-          echo "Updating worker job..."
           az containerapp job update \
             -n trainer-worker \
             -g fetchit-speech-to-text \
             --subscription ${{ secrets.AZURE_SUBSCRIPTION_ID }} \
-            --image ${{ env.IMAGE_PREFIX }}-worker:latest
+            --image ${{ env.IMAGE_PREFIX }}-worker:${{ env.IMAGE_SHA }}
