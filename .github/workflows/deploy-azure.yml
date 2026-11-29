@@ -75,4 +75,5 @@ jobs:
           az containerapp job update \
             -n trainer-worker \
             -g fetchit-speech-to-text \
+            --subscription ${{ secrets.AZURE_SUBSCRIPTION_ID }} \
             --image ${{ env.IMAGE_PREFIX }}-worker:latest
