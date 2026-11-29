@@ -11,12 +11,14 @@ public class Worker : BackgroundService
 {
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILogger<Worker> _logger;
-    private readonly GrassmannConfig _config = new();
+    private readonly GrassmannConfig _config;
 
-    public Worker(IServiceScopeFactory scopeFactory, ILogger<Worker> logger)
+    public Worker(IServiceScopeFactory scopeFactory, ILogger<Worker> logger, IConfiguration configuration)
     {
         _scopeFactory = scopeFactory;
         _logger = logger;
+        _config = new GrassmannConfig();
+        configuration.GetSection("Training").Bind(_config);
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)

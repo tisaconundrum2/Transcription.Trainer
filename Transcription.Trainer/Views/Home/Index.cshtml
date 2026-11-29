@@ -45,6 +45,20 @@
                 <span class="badge" id="jobBadge">—</span>
             </div>
             <div class="card-body">
+                <div class="row g-2 mb-3">
+                    <div class="col-4">
+                        <label class="form-label small mb-0">Batch Size</label>
+                        <input type="number" class="form-control form-control-sm" id="cfgBatchSize" value="32">
+                    </div>
+                    <div class="col-4">
+                        <label class="form-label small mb-0">Learning Rate</label>
+                        <input type="text" class="form-control form-control-sm" id="cfgLR" value="3e-4">
+                    </div>
+                    <div class="col-4">
+                        <label class="form-label small mb-0">Epochs</label>
+                        <input type="number" class="form-control form-control-sm" id="cfgEpochs" value="50">
+                    </div>
+                </div>
                 <button class="btn btn-success btn-lg w-100 mb-3" id="btnStart" onclick="startJob()">
                     <span id="btnStartText">▶ Start Training Job</span>
                     <span id="btnStartSpinner" class="spinner-border spinner-border-sm d-none" role="status"></span>
@@ -233,7 +247,16 @@
             spinner.classList.remove('d-none');
 
             try {
-                const res = await fetch('/api/training/start', { method: 'POST' });
+                const config = {
+                    batchSize: parseInt(document.getElementById('cfgBatchSize').value),
+                    learningRate: parseFloat(document.getElementById('cfgLR').value),
+                    epochs: parseInt(document.getElementById('cfgEpochs').value),
+                };
+                const res = await fetch('/api/training/start', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(config),
+                });
                 const data = await res.json();
                 if (res.ok) {
                     log.innerHTML = `<div class="text-success">✓ ${data.message}</div>` + log.innerHTML;

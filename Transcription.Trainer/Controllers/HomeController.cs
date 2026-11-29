@@ -82,7 +82,7 @@ public class HomeController : Controller
     }
 
     [HttpPost("/api/training/start")]
-    public async Task<IActionResult> StartTrainingJob()
+    public async Task<IActionResult> StartTrainingJob([FromBody] TrainingStartRequest? request)
     {
         try
         {
@@ -95,7 +95,21 @@ public class HomeController : Controller
                     return Conflict(new { error = $"Job {exec.Data.Name} is already running" });
             }
 
-            var operation = await job.StartAsync(Azure.WaitUntil.Started, new ContainerAppJobExecutionTemplate());
+            // Build execution template with config overrides as env vars
+            var template = new ContainerAppJobExecutionTemplate();
+            if (request is not null)
+            {
+                var container = new JobExecutionContainer { Name = "trainer-worker" };
+                if (request.BatchSize > 0)
+                    container.Env.Add(new ContainerAppEnvironmentVariable { Name = "Training__BatchSize", Value = request.BatchSize.ToString() });
+                if (request.LearningRate > 0)
+                    container.Env.Add(new ContainerAppEnvironmentVariable { Name = "Training__LearningRate", Value = request.LearningRate.ToString() });
+                if (request.Epochs > 0)
+                    container.Env.Add(new ContainerAppEnvironmentVariable { Name = "Training__Epochs", Value = request.Epochs.ToString() });
+                template.Containers.Add(container);
+            }
+
+            var operation = await job.StartAsync(Azure.WaitUntil.Started, template);
             return Ok(new { message = "Training job started", hasCompleted = operation.HasCompleted });
         }
         catch (Exception ex)
@@ -103,6 +117,8 @@ public class HomeController : Controller
             return StatusCode(500, new { error = ex.Message });
         }
     }
+
+    public record TrainingStartRequest(int BatchSize = 0, float LearningRate = 0, int Epochs = 0);
 
     [HttpPost("/api/training/stop/{executionName}")]
     public async Task<IActionResult> StopTrainingJob(string executionName)
