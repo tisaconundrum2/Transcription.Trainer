@@ -72,6 +72,11 @@ jobs:
 
       - name: Update training worker job image
         run: |
+          echo "Checking subscription context..."
+          az account show --query "{sub:id, name:name}" -o table
+          echo "Listing jobs in fetchit-speech-to-text..."
+          az containerapp job list -g fetchit-speech-to-text --subscription ${{ secrets.AZURE_SUBSCRIPTION_ID }} --query "[].name" -o tsv || echo "FAILED to list jobs"
+          echo "Updating worker job..."
           az containerapp job update \
             -n trainer-worker \
             -g fetchit-speech-to-text \
