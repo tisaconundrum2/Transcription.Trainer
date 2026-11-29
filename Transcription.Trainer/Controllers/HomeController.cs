@@ -105,9 +105,12 @@ public class HomeController : Controller
 
             // Build execution template with config overrides as env vars
             var template = new ContainerAppJobExecutionTemplate();
-            if (request is not null)
+            if (request is not null && (request.BatchSize > 0 || request.LearningRate > 0 || request.Epochs > 0))
             {
-                var container = new JobExecutionContainer { Name = "trainer-worker" };
+                // Must include image when overriding containers
+                var jobData = (await job.GetAsync()).Value.Data;
+                var baseImage = jobData.Template.Containers[0].Image;
+                var container = new JobExecutionContainer { Name = "trainer-worker", Image = baseImage };
                 if (request.BatchSize > 0)
                     container.Env.Add(new ContainerAppEnvironmentVariable { Name = "Training__BatchSize", Value = request.BatchSize.ToString() });
                 if (request.LearningRate > 0)
