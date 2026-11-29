@@ -65,18 +65,26 @@ public class Worker : BackgroundService
             foreach (var pg in optimizer.ParamGroups)
                 pg.LearningRate = lr;
 
-            await foreach (var batch in LoadBatchesAsync(_config.BatchSize, stoppingToken))
+            // Double-buffer: prefetch next batch from DB while GPU trains on current
+            Task<List<Sample>?> prefetchTask = null!;
+            var batchEnumerator = LoadBatchesAsync(_config.BatchSize, stoppingToken).GetAsyncEnumerator(stoppingToken);
+
+            // Prime the first batch
+            List<Sample>? currentBatch = await batchEnumerator.MoveNextAsync() ? batchEnumerator.Current : null;
+
+            while (currentBatch is not null && !stoppingToken.IsCancellationRequested)
             {
-                if (stoppingToken.IsCancellationRequested) break;
+                // Start prefetching next batch in background
+                prefetchTask = Task.Run(async () =>
+                    await batchEnumerator.MoveNextAsync() ? batchEnumerator.Current : null, stoppingToken);
 
                 using var scope = NewDisposeScope();
 
-                var (melTensor, melLengths, targetTensor, targetLengths) = PrepareBatch(batch, device);
+                var (melTensor, melLengths, targetTensor, targetLengths) = PrepareBatch(currentBatch, device);
 
                 var logProbs = model.forward(melTensor);
                 var outputLengths = model.GetOutputLengths(melLengths).to(ScalarType.Int32);
 
-                // CTC requires: output_lengths <= T and target_lengths <= output_lengths
                 var maxT = (int)logProbs.shape[0];
                 outputLengths = outputLengths.clamp(max: maxT);
 
@@ -93,7 +101,12 @@ public class Worker : BackgroundService
                 if (batchCount <= 3 || batchCount % 50 == 0)
                     _logger.LogInformation("Epoch {Epoch} batch {Batch}/{Total} loss={Loss:F4}",
                         epoch, batchCount, stepsPerEpoch, loss.item<float>());
+
+                // Await the prefetched batch (should already be ready by now)
+                currentBatch = await prefetchTask;
             }
+
+            await batchEnumerator.DisposeAsync();
 
             var avgLoss = batchCount > 0 ? epochLoss / batchCount : 0;
             _logger.LogInformation("Epoch {Epoch}/{Total} complete — avg loss={Loss:F4} lr={Lr:E2}",
