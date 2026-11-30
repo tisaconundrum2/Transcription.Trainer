@@ -125,6 +125,13 @@
     </div>
 </div>
 
+<div class="row mb-3">
+    <div class="col-12 d-flex align-items-center">
+        <label class="form-label mb-0 me-2 fw-bold">Training Run:</label>
+        <select class="form-select form-select-sm" id="logRunSelect" style="width:auto;" onchange="switchRun(this.value)"></select>
+    </div>
+</div>
+
 <div class="row mb-4">
     <div class="col-md-8">
         <div class="card">
@@ -149,10 +156,7 @@
         <div class="card">
             <div class="card-header d-flex justify-content-between align-items-center">
                 <span>Live Logs</span>
-                <span>
-                    <select class="form-select form-select-sm d-inline-block" id="logRunSelect" style="width:auto;" onchange="switchLogRun(this.value)"></select>
-                    <span class="badge bg-secondary ms-2" id="logStatus">disconnected</span>
-                </span>
+                <span class="badge bg-secondary" id="logStatus">disconnected</span>
             </div>
             <div class="card-body p-0">
                 <pre id="logPanel" style="height:250px;overflow-y:auto;margin:0;padding:12px;background:#1e1e1e;color:#d4d4d4;font-size:12px;font-family:'Cascadia Code',monospace;"></pre>
@@ -254,10 +258,11 @@
         }
 
         async function refresh() {
-            if (!runId) return;
+            const selectedRun = document.getElementById('logRunSelect')?.value || runId;
+            if (!selectedRun) return;
 
             // Fetch new batch losses incrementally
-            const blRes = await fetch(`/api/training/batch-losses/${runId}?afterId=${lastBatchLossId}`);
+            const blRes = await fetch(`/api/training/batch-losses/${selectedRun}?afterId=${lastBatchLossId}`);
             const newPoints = await blRes.json();
             if (newPoints.length) {
                 for (const p of newPoints) {
@@ -274,7 +279,7 @@
             }
 
             // Checkpoints table
-            const cpRes = await fetch(`/api/training/checkpoints/${runId}`);
+            const cpRes = await fetch(`/api/training/checkpoints/${selectedRun}`);
             const cpData = await cpRes.json();
             if (cpData.length) {
                 const tbody = document.querySelector('#checkpointTable tbody');
@@ -460,8 +465,32 @@
             };
         }
 
-        function switchLogRun(runId) {
-            connectLogStream(runId || null);
+        function switchRun(selectedRunId) {
+            // Reset chart data and reload for the selected run
+            batchLossData.length = 0;
+            lrData.length = 0;
+            lastBatchLossId = 0;
+            batchLossChart.data.labels = [];
+            batchLossChart.data.datasets[0].data = [];
+            batchLossChart.update();
+            lrChart.data.labels = [];
+            lrChart.data.datasets[0].data = [];
+            lrChart.update();
+            connectLogStream(selectedRunId || null);
+            refreshForRun(selectedRunId);
+        }
+
+        async function refreshForRun(rid) {
+            if (!rid) return;
+            const blRes = await fetch(`/api/training/batch-losses/${rid}?afterId=0`);
+            const pts = await blRes.json();
+            for (const p of pts) { batchLossData.push(p); lastBatchLossId = p.id; }
+            batchLossChart.data.labels = batchLossData.map(d => `E${d.epoch}:${d.batch}`);
+            batchLossChart.data.datasets[0].data = batchLossData.map(d => d.loss);
+            batchLossChart.update();
+            lrChart.data.labels = batchLossData.map(d => `E${d.epoch}:${d.batch}`);
+            lrChart.data.datasets[0].data = batchLossData.map(d => d.learningRate);
+            lrChart.update();
         }
 
         async function populateLogRunSelect() {
