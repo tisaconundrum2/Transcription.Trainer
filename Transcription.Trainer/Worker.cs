@@ -1,3 +1,4 @@
+using Transcription.Trainer.Data;
 using Transcription.Trainer.Models;
 using Transcription.Trainer.Services;
 using TorchSharp;
@@ -168,6 +169,16 @@ public class Worker : BackgroundService
                 if (consecutiveSkips == 1 || consecutiveSkips % 50 == 0)
                     _logger.LogWarning("Epoch {Epoch} batch {Batch}: loss is {Loss}, {Skips} consecutive skips",
                         epoch, batchCount, lossVal, consecutiveSkips);
+
+                // Binary search to find the specific bad sample(s)
+                var badIds = FindBadSamples(currentBatch, model, ctcLoss, device);
+                if (badIds.Count > 0)
+                {
+                    await _pool.QuarantineSamplesAsync(badIds, stoppingToken);
+                    _logger.LogWarning("Quarantined {Count} samples: {Ids}",
+                        badIds.Count, string.Join(",", badIds));
+                }
+
                 goto EndOfBatch;
             }
 
@@ -278,6 +289,42 @@ public class Worker : BackgroundService
         var finalStatus = stoppingToken.IsCancellationRequested ? "stopped" : "completed";
         await _runs.UpdateStatusAsync(runId, finalStatus, _config.Epochs, bestLoss, stoppingToken);
         _logger.LogInformation("Training {Status}", finalStatus);
+    }
+
+    private List<string> FindBadSamples(List<Sample> batch, GrassmannTranscriptionModel model, nn.Module ctcLoss, Device device)
+    {
+        var badIds = new List<string>();
+        var queue = new Queue<List<Sample>>();
+        queue.Enqueue(batch);
+
+        while (queue.Count > 0)
+        {
+            var chunk = queue.Dequeue();
+            if (chunk.Count == 0) continue;
+
+            using var scope = NewDisposeScope();
+            var (mel, melLens, targets, targetLens) = _batches.Prepare(chunk, device);
+            var logProbs = model.forward(mel);
+            var outLens = model.GetOutputLengths(melLens).to(ScalarType.Int32);
+            outLens = outLens.clamp(max: (int)logProbs.shape[0]);
+            var tgtLens32 = targetLens.to(ScalarType.Int32);
+            var loss = ((TorchSharp.Modules.CTCLoss)ctcLoss).forward(logProbs, targets, outLens, tgtLens32);
+            var val = loss.item<float>();
+
+            if (!float.IsNaN(val) && !float.IsInfinity(val)) continue;
+
+            if (chunk.Count == 1)
+            {
+                badIds.Add(chunk[0].Id);
+                continue;
+            }
+
+            int mid = chunk.Count / 2;
+            queue.Enqueue(chunk.GetRange(0, mid));
+            queue.Enqueue(chunk.GetRange(mid, chunk.Count - mid));
+        }
+
+        return badIds;
     }
 
     private static bool HasNaNParameters(nn.Module model)

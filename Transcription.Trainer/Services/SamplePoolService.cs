@@ -164,6 +164,19 @@ public class SamplePoolService
         return samples;
     }
 
+    public async Task QuarantineSamplesAsync(List<string> sampleIds, CancellationToken ct)
+    {
+        await using var scope = _scopeFactory.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<MelShardsContext>();
+        await db.Samples
+            .Where(s => sampleIds.Contains(s.Id))
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.Trainable, false), ct);
+
+        // Remove from ID list so they're never backfilled again
+        lock (_poolLock)
+            _allIds.RemoveAll(id => sampleIds.Contains(id));
+    }
+
     public async Task<int> CountTrainableSamplesAsync(CancellationToken ct)
     {
         await using var scope = _scopeFactory.CreateAsyncScope();
