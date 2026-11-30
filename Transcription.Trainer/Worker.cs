@@ -197,8 +197,19 @@ public class Worker : BackgroundService
                 }
                 else
                 {
-                    _logger.LogError("No checkpoint to recover from — cannot continue");
-                    return;
+                    _logger.LogWarning("No checkpoint available — reinitializing model from scratch");
+                    model = new GrassmannTranscriptionModel(_config);
+                    model.to(device);
+                    optimizer = optim.AdamW(model.parameters(), _config.LearningRate, weight_decay: _config.WeightDecay);
+                    epoch = 1;
+                    bestLoss = double.MaxValue;
+                    epochLoss = 0;
+                    batchCount = 0;
+                    validBatchCount = 0;
+                    consecutiveSkips = 0;
+                    lr = GetLearningRate(epoch);
+                    foreach (var pg in optimizer.ParamGroups)
+                        pg.LearningRate = lr;
                 }
                 continue;
             }
@@ -226,6 +237,15 @@ public class Worker : BackgroundService
                     LatestMetrics = _metrics.Collect(_pool);
                     await _runs.UpdateProgressAsync(runId, epoch, batchCount, stepsPerEpoch, runningAvg, LatestMetrics, stoppingToken);
                     await _runs.SaveBatchLossAsync(runId, epoch, batchCount, lossVal, lr, stoppingToken);
+                }
+
+                // Safety checkpoint every 500 batches for NaN recovery
+                if (batchCount % 500 == 0)
+                {
+                    var runAvg = epochLoss / validBatchCount;
+                    await _checkpoints.SaveAsync(model, optimizer, runId, epoch, runAvg, lr,
+                        batchCount, batchCount * _config.BatchSize, false, stoppingToken);
+                    _logger.LogInformation("Safety checkpoint at epoch {Epoch} batch {Batch}", epoch, batchCount);
                 }
             }
 
