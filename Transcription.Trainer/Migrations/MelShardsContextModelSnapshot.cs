@@ -125,8 +125,7 @@ namespace Transcription.Trainer.Migrations
                     b.HasKey("Id")
                         .HasName("checkpoints_pkey");
 
-                    b.HasIndex(new[] { "TrainingRunId", "Epoch" }, "idx_checkpoints_run_epoch")
-                        .IsUnique();
+                    b.HasIndex(new[] { "TrainingRunId", "Epoch" }, "idx_checkpoints_run_epoch");
 
                     b.ToTable("checkpoints", (string)null);
                 });

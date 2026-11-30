@@ -65,14 +65,17 @@ public class CheckpointService
 
     public async Task<(int runId, int epoch, double bestLoss)?> TryResumeAsync(
         GrassmannTranscriptionModel model, optim.Optimizer optimizer,
-        Device device, CancellationToken ct)
+        Device device, CancellationToken ct, int? specificRunId = null)
     {
         await using var scope = _scopeFactory.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<MelShardsContext>();
 
-        var latest = await db.Checkpoints
-            .Include(c => c.TrainingRun)
-            .Where(c => c.TrainingRun.Status == "running" || c.TrainingRun.Status == "stopped")
+        var query = db.Checkpoints.Include(c => c.TrainingRun).AsQueryable();
+        query = specificRunId.HasValue
+            ? query.Where(c => c.TrainingRunId == specificRunId.Value)
+            : query.Where(c => c.TrainingRun.Status == "running" || c.TrainingRun.Status == "stopped");
+
+        var latest = await query
             .OrderByDescending(c => c.CreatedAt)
             .FirstOrDefaultAsync(ct);
 

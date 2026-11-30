@@ -194,7 +194,7 @@ public class Worker : BackgroundService
             {
                 _logger.LogError("NaN detected in model parameters at epoch {Epoch} batch {Batch} — reloading last checkpoint",
                     epoch, batchCount + 1);
-                var recovery = await _checkpoints.TryResumeAsync(model, optimizer, device, stoppingToken);
+                var recovery = await _checkpoints.TryResumeAsync(model, optimizer, device, stoppingToken, runId);
                 if (recovery is not null)
                 {
                     _logger.LogInformation("Recovered from checkpoint epoch {Epoch}", recovery.Value.epoch);

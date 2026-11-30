@@ -99,8 +99,7 @@ public partial class MelShardsContext : DbContext
 
             entity.ToTable("checkpoints");
 
-            entity.HasIndex(e => new { e.TrainingRunId, e.Epoch }, "idx_checkpoints_run_epoch")
-                .IsUnique();
+            entity.HasIndex(e => new { e.TrainingRunId, e.Epoch }, "idx_checkpoints_run_epoch");
 
             entity.Property(e => e.Id).HasColumnName("id");
             entity.Property(e => e.TrainingRunId).HasColumnName("training_run_id");
