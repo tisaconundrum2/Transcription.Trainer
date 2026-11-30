@@ -170,7 +170,9 @@ public class Worker : BackgroundService
                     _logger.LogWarning("Epoch {Epoch} batch {Batch}: loss is {Loss}, {Skips} consecutive skips",
                         epoch, batchCount, lossVal, consecutiveSkips);
 
-                // Binary search to find the specific bad sample(s)
+                // Free GPU memory from the failed batch before binary search
+                scope.Dispose();
+
                 var badIds = FindBadSamples(currentBatch, model, ctcLoss, device);
                 if (badIds.Count > 0)
                 {
