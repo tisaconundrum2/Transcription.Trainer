@@ -185,6 +185,8 @@ public class Worker : BackgroundService
                 : poolReady - poolOffset;
             var batchSize = Math.Min(_config.BatchSize, available);
             if (batchSize <= 0) { await Task.Delay(100, stoppingToken); continue; }
+            // Clamp to array end — don't wrap mid-batch
+            batchSize = Math.Min(batchSize, pool.Length - poolOffset);
             var currentBatch = new ArraySegment<Sample>(pool, poolOffset, batchSize).ToList();
             poolOffset = (poolOffset + batchSize) % pool.Length;
 
