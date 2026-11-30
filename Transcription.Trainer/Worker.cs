@@ -173,8 +173,35 @@ public class Worker : BackgroundService
 
             optimizer.zero_grad();
             loss.backward();
-            nn.utils.clip_grad_norm_(model.parameters(), 5.0);
+            nn.utils.clip_grad_norm_(model.parameters(), 1.0);
             optimizer.step();
+
+            // Detect NaN weights — gradient explosion corrupted the model
+            if (HasNaNParameters(model))
+            {
+                _logger.LogError("NaN detected in model parameters at epoch {Epoch} batch {Batch} — reloading last checkpoint",
+                    epoch, batchCount + 1);
+                var recovery = await _checkpoints.TryResumeAsync(model, optimizer, device, stoppingToken);
+                if (recovery is not null)
+                {
+                    _logger.LogInformation("Recovered from checkpoint epoch {Epoch}", recovery.Value.epoch);
+                    epoch = recovery.Value.epoch;
+                    bestLoss = recovery.Value.bestLoss;
+                    epochLoss = 0;
+                    batchCount = 0;
+                    validBatchCount = 0;
+                    consecutiveSkips = 0;
+                    lr = GetLearningRate(epoch);
+                    foreach (var pg in optimizer.ParamGroups)
+                        pg.LearningRate = lr;
+                }
+                else
+                {
+                    _logger.LogError("No checkpoint to recover from — cannot continue");
+                    return;
+                }
+                continue;
+            }
 
             if (consecutiveSkips > 0)
             {
@@ -231,6 +258,16 @@ public class Worker : BackgroundService
         var finalStatus = stoppingToken.IsCancellationRequested ? "stopped" : "completed";
         await _runs.UpdateStatusAsync(runId, finalStatus, _config.Epochs, bestLoss, stoppingToken);
         _logger.LogInformation("Training {Status}", finalStatus);
+    }
+
+    private static bool HasNaNParameters(nn.Module model)
+    {
+        foreach (var p in model.parameters())
+        {
+            if (p.isnan().any().item<bool>())
+                return true;
+        }
+        return false;
     }
 
     private double GetLearningRate(int epoch)
