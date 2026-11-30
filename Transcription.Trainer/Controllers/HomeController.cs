@@ -128,6 +128,9 @@ public class HomeController : Controller
                 var jobData = (await job.GetAsync()).Value.Data;
                 var baseImage = jobData.Template.Containers[0].Image;
                 var container = new JobExecutionContainer { Name = "trainer-worker", Image = baseImage };
+                // Carry over base env vars so RUN_MODE and connection string aren't lost
+                foreach (var env in jobData.Template.Containers[0].Env)
+                    container.Env.Add(new ContainerAppEnvironmentVariable { Name = env.Name, Value = env.Value });
                 if (request.BatchSize > 0)
                     container.Env.Add(new ContainerAppEnvironmentVariable { Name = "Training__BatchSize", Value = request.BatchSize.ToString() });
                 if (request.LearningRate > 0)
