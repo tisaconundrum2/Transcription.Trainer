@@ -73,158 +73,211 @@ public class Worker : BackgroundService
 
         // Compute pool size once from initial RAM budget, reuse for all subsequent loads
         int poolSize = ComputePoolSize(totalSamples);
-        _logger.LogInformation("Pool size: {PoolSize} samples per window", poolSize);
+        int coldStartSize = poolSize / 10; // load 10% to start training fast
+        _logger.LogInformation("Pool size: {PoolSize}, cold start: {ColdStart}", poolSize, coldStartSize);
 
-        var (pool, nextWindowOffset) = await LoadSamplePoolAsync(allIds, poolWindowOffset, poolSize, stoppingToken);
+        // Quick initial load — just enough to start training
+        var (pool, nextWindowOffset) = await LoadSamplePoolAsync(allIds, poolWindowOffset, coldStartSize, stoppingToken);
         poolWindowOffset = nextWindowOffset;
 
-        for (int epoch = startEpoch; epoch <= _config.Epochs && !stoppingToken.IsCancellationRequested; epoch++)
+        // Pad the pool to full size with empty slots that backfill will populate
+        while (pool.Count < poolSize)
+            pool.Add(null!);
+
+        // Ring buffer state: reader (poolOffset) chases writer (backfillHead)
+        int poolOffset = 0;
+        int poolReady = coldStartSize; // how many slots have real data
+        int backfillHead = coldStartSize; // first empty slot to fill
+        Task? backfillTask = null;
+        int backfillWritten = 0;
+
+        int backfillChunkSize = poolSize / 4;
+
+        // Immediately start filling the remaining 90% of the pool
         {
-            model.train();
-            double epochLoss = 0;
-            int batchCount = 0;
-            int validBatchCount = 0;
-
-            var lr = GetLearningRate(epoch);
-            foreach (var pg in optimizer.ParamGroups)
-                pg.LearningRate = lr;
-
-            int poolOffset = 0;
-
-            while (poolOffset < pool.Count && !stoppingToken.IsCancellationRequested)
+            var capturedHead = backfillHead;
+            var capturedOffset = poolWindowOffset;
+            var capturedChunk = Math.Min(backfillChunkSize, poolSize - coldStartSize);
+            backfillTask = Task.Run(async () =>
             {
+                backfillWritten = await BackfillPoolAsync(pool, capturedHead, capturedChunk, allIds, capturedOffset, stoppingToken);
+            });
+            _logger.LogInformation("Initial backfill started: filling slots {Start}-{End}", capturedHead, capturedHead + capturedChunk - 1);
+        }
 
-                var currentBatch = pool.GetRange(poolOffset, Math.Min(_config.BatchSize, pool.Count - poolOffset));
+        int epoch = startEpoch;
+        double epochLoss = 0;
+        int batchCount = 0;
+        int validBatchCount = 0;
+        int globalBatch = 0;
 
-                using var scope = NewDisposeScope();
+        model.train();
+        var lr = GetLearningRate(epoch);
+        foreach (var pg in optimizer.ParamGroups)
+            pg.LearningRate = lr;
 
-                var (melTensor, melLengths, targetTensor, targetLengths) = PrepareBatch(currentBatch, device);
-
-                // Diagnostic logging on first batch
-                if (batchCount == 0)
+        while (epoch <= _config.Epochs && !stoppingToken.IsCancellationRequested)
+        {
+            // Kick off backfill when reader is far enough ahead of backfillHead
+            int consumed = (poolOffset - backfillHead + pool.Count) % pool.Count;
+            if (backfillTask is null && consumed >= backfillChunkSize)
+            {
+                var capturedHead = backfillHead;
+                var capturedOffset = poolWindowOffset;
+                var capturedChunk = Math.Min(backfillChunkSize, consumed);
+                backfillTask = Task.Run(async () =>
                 {
-                    _logger.LogInformation("DIAG mel: shape={Shape} min={Min:F4} max={Max:F4} mean={Mean:F4} hasNaN={Nan}",
-                        string.Join("x", melTensor.shape), melTensor.min().item<float>(), melTensor.max().item<float>(),
-                        melTensor.mean().item<float>(), melTensor.isnan().any().item<bool>());
-                    _logger.LogInformation("DIAG melLens: {Lens}", string.Join(",", melLengths.data<long>().ToArray().Take(8)));
-                    _logger.LogInformation("DIAG targetLens: {Lens}", string.Join(",", targetLengths.data<long>().ToArray().Take(8)));
-                    _logger.LogInformation("DIAG targets min={Min} max={Max} count={Count}",
-                        targetTensor.min().item<int>(), targetTensor.max().item<int>(), targetTensor.shape[0]);
+                    backfillWritten = await BackfillPoolAsync(pool, capturedHead, capturedChunk, allIds, capturedOffset, stoppingToken);
+                });
+            }
+
+            // Collect completed backfill
+            if (backfillTask is not null && backfillTask.IsCompleted)
+            {
+                await backfillTask;
+                poolReady = Math.Min(poolReady + backfillWritten, pool.Count);
+                backfillHead = (backfillHead + backfillWritten) % pool.Count;
+                poolWindowOffset += backfillWritten;
+                if (poolWindowOffset >= allIds.Count)
+                {
+                    ShuffleInPlace(allIds);
+                    poolWindowOffset = 0;
                 }
+                backfillTask = null;
+            }
 
-                var logProbs = model.forward(melTensor);
-                var outputLengths = model.GetOutputLengths(melLengths).to(ScalarType.Int32);
-
-                var maxT = (int)logProbs.shape[0];
-                outputLengths = outputLengths.clamp(max: maxT);
-
-                // Diagnostic logging on first batch
-                if (batchCount == 0)
+            // Wait if reader is about to overtake available data
+            if (poolOffset >= poolReady && poolReady < pool.Count)
+            {
+                if (backfillTask is not null)
                 {
-                    _logger.LogInformation("DIAG logProbs: shape={Shape} min={Min:F4} max={Max:F4} hasNaN={Nan} hasInf={Inf}",
-                        string.Join("x", logProbs.shape), logProbs.min().item<float>(), logProbs.max().item<float>(),
-                        logProbs.isnan().any().item<bool>(), logProbs.isinf().any().item<bool>());
-                    _logger.LogInformation("DIAG outputLens: {Lens} maxT={MaxT}",
-                        string.Join(",", outputLengths.data<int>().ToArray().Take(8)), maxT);
-                }
-
-                // Filter out samples where CTC constraint is violated: output_len must be >= target_len
-                var tgtLens32 = targetLengths.to(ScalarType.Int32);
-                var validMask = outputLengths.ge(tgtLens32);
-                if (!validMask.all().item<bool>())
-                {
-                    var validCount = (int)validMask.sum().item<long>();
-                    if (validCount == 0)
+                    _logger.LogInformation("Waiting for backfill at offset {Offset}/{Ready}", poolOffset, poolReady);
+                    await backfillTask;
+                    poolReady = Math.Min(poolReady + backfillWritten, pool.Count);
+                    backfillHead = (backfillHead + backfillWritten) % pool.Count;
+                    poolWindowOffset += backfillWritten;
+                    if (poolWindowOffset >= allIds.Count)
                     {
-                        batchCount++;
-                        poolOffset += _config.BatchSize;
-                        continue;
+                        ShuffleInPlace(allIds);
+                        poolWindowOffset = 0;
                     }
-                    // CTC uses flat targets — recompute for valid samples only
-                    var validIdx = validMask.nonzero().squeeze(-1);
-                    logProbs = logProbs.index_select(1, validIdx);
-                    outputLengths = outputLengths.index_select(0, validIdx);
-                    tgtLens32 = tgtLens32.index_select(0, validIdx);
-                    // Rebuild flat targets for valid samples
-                    var validIndices = validIdx.data<long>().ToArray();
-                    var allTgtLens = targetLengths.data<long>().ToArray();
-                    var allTargetData = targetTensor.data<int>().ToArray();
-                    var newTargets = new List<int>();
-                    long offset = 0;
-                    for (int si = 0; si < allTgtLens.Length; si++)
-                    {
-                        if (validIndices.Contains(si))
-                            for (int ti = 0; ti < allTgtLens[si]; ti++)
-                                newTargets.Add(allTargetData[offset + ti]);
-                        offset += allTgtLens[si];
-                    }
-                    targetTensor = tensor(newTargets.ToArray(), dtype: ScalarType.Int32).to(device);
+                    backfillTask = null;
                 }
+            }
 
-                var loss = ctcLoss.forward(logProbs, targetTensor, outputLengths, tgtLens32);
+            // Extract batch from ring buffer
+            var batchSize = Math.Min(_config.BatchSize, poolReady - poolOffset);
+            if (batchSize <= 0) { await Task.Delay(100, stoppingToken); continue; }
+            var currentBatch = pool.GetRange(poolOffset, batchSize);
+            poolOffset = (poolOffset + batchSize) % pool.Count;
 
-                var lossVal = loss.item<float>();
-                if (float.IsNaN(lossVal) || float.IsInfinity(lossVal))
+            using var scope = NewDisposeScope();
+            var (melTensor, melLengths, targetTensor, targetLengths) = PrepareBatch(currentBatch, device);
+
+            if (globalBatch == 0)
+            {
+                _logger.LogInformation("DIAG mel: shape={Shape} min={Min:F4} max={Max:F4} mean={Mean:F4} hasNaN={Nan}",
+                    string.Join("x", melTensor.shape), melTensor.min().item<float>(), melTensor.max().item<float>(),
+                    melTensor.mean().item<float>(), melTensor.isnan().any().item<bool>());
+                _logger.LogInformation("DIAG melLens: {Lens}", string.Join(",", melLengths.data<long>().ToArray().Take(8)));
+                _logger.LogInformation("DIAG targetLens: {Lens}", string.Join(",", targetLengths.data<long>().ToArray().Take(8)));
+            }
+
+            var logProbs = model.forward(melTensor);
+            var outputLengths = model.GetOutputLengths(melLengths).to(ScalarType.Int32);
+            outputLengths = outputLengths.clamp(max: (int)logProbs.shape[0]);
+
+            // Filter samples where CTC constraint is violated
+            var tgtLens32 = targetLengths.to(ScalarType.Int32);
+            var validMask = outputLengths.ge(tgtLens32);
+            if (!validMask.all().item<bool>())
+            {
+                var validCount = (int)validMask.sum().item<long>();
+                if (validCount == 0)
                 {
                     batchCount++;
-                    poolOffset += _config.BatchSize;
-                    continue;
+                    globalBatch++;
+                    goto EndOfBatch;
                 }
-
-                optimizer.zero_grad();
-                loss.backward();
-                nn.utils.clip_grad_norm_(model.parameters(), 5.0);
-                optimizer.step();
-
-                epochLoss += lossVal;
-                batchCount++;
-                validBatchCount++;
-
-                if (batchCount <= 3 || batchCount % 50 == 0)
+                var validIdx = validMask.nonzero().squeeze(-1);
+                logProbs = logProbs.index_select(1, validIdx);
+                outputLengths = outputLengths.index_select(0, validIdx);
+                tgtLens32 = tgtLens32.index_select(0, validIdx);
+                var validIndices = validIdx.data<long>().ToArray();
+                var allTgtLens = targetLengths.data<long>().ToArray();
+                var allTargetData = targetTensor.data<int>().ToArray();
+                var newTargets = new List<int>();
+                long offset = 0;
+                for (int si = 0; si < allTgtLens.Length; si++)
                 {
-                    _logger.LogInformation("Epoch {Epoch} batch {Batch}/{Total} loss={Loss:F4}",
-                        epoch, batchCount, stepsPerEpoch, lossVal);
-
-                    if (batchCount % 50 == 0)
-                    {
-                        var runningAvg = epochLoss / batchCount;
-                        LatestMetrics = CollectMetrics();
-                        await UpdateRunProgressAsync(runId, epoch, batchCount, stepsPerEpoch, runningAvg, stoppingToken);
-                    }
+                    if (validIndices.Contains(si))
+                        for (int ti = 0; ti < allTgtLens[si]; ti++)
+                            newTargets.Add(allTargetData[offset + ti]);
+                    offset += allTgtLens[si];
                 }
-
-                poolOffset += _config.BatchSize;
+                targetTensor = tensor(newTargets.ToArray(), dtype: ScalarType.Int32).to(device);
             }
 
-            var avgLoss = validBatchCount > 0 ? epochLoss / validBatchCount : double.NaN;
-            _logger.LogInformation("Epoch {Epoch}/{Total} complete — avg loss={Loss:F4} lr={Lr:E2}",
-                epoch, _config.Epochs, avgLoss, lr);
+            var loss = ctcLoss.forward(logProbs, targetTensor, outputLengths, tgtLens32);
+            var lossVal = loss.item<float>();
 
-            _logger.LogInformation("Epoch {Epoch} stats: {Valid}/{Total} valid batches",
-                epoch, validBatchCount, batchCount);
-
-            bool isBest = !double.IsNaN(avgLoss) && avgLoss < bestLoss;
-            if (isBest) bestLoss = avgLoss;
-
-            await SaveCheckpointAsync(model, optimizer, runId, epoch, avgLoss, lr,
-                batchCount, batchCount * _config.BatchSize, isBest, stoppingToken);
-
-            await UpdateRunStatusAsync(runId, "running", epoch, bestLoss, stoppingToken);
-
-            // Free current pool before loading next to avoid OOM
-            pool.Clear();
-            GC.Collect();
-            GC.WaitForPendingFinalizers();
-
-            var (nextPool, nextOffset) = await LoadSamplePoolAsync(allIds, poolWindowOffset, poolSize, stoppingToken);
-            pool = nextPool;
-            poolWindowOffset = nextOffset;
-
-            if (poolWindowOffset >= allIds.Count)
+            if (float.IsNaN(lossVal) || float.IsInfinity(lossVal))
             {
-                ShuffleInPlace(allIds);
-                poolWindowOffset = 0;
+                batchCount++;
+                globalBatch++;
+                goto EndOfBatch;
             }
+
+            optimizer.zero_grad();
+            loss.backward();
+            nn.utils.clip_grad_norm_(model.parameters(), 5.0);
+            optimizer.step();
+
+            epochLoss += lossVal;
+            batchCount++;
+            validBatchCount++;
+            globalBatch++;
+
+            if (batchCount <= 3 || batchCount % 50 == 0)
+            {
+                _logger.LogInformation("Epoch {Epoch} batch {Batch}/{Total} loss={Loss:F4}",
+                    epoch, batchCount, stepsPerEpoch, lossVal);
+
+                if (batchCount % 50 == 0)
+                {
+                    var runningAvg = epochLoss / validBatchCount;
+                    LatestMetrics = CollectMetrics();
+                    await UpdateRunProgressAsync(runId, epoch, batchCount, stepsPerEpoch, runningAvg, stoppingToken);
+                }
+            }
+
+            EndOfBatch:
+
+            // Epoch boundary: every stepsPerEpoch batches
+            if (batchCount >= stepsPerEpoch)
+            {
+                var avgLoss = validBatchCount > 0 ? epochLoss / validBatchCount : double.NaN;
+                _logger.LogInformation("Epoch {Epoch}/{Total} complete — avg loss={Loss:F4} lr={Lr:E2} ({Valid}/{Batches} valid)",
+                    epoch, _config.Epochs, avgLoss, lr, validBatchCount, batchCount);
+
+                bool isBest = !double.IsNaN(avgLoss) && avgLoss < bestLoss;
+                if (isBest) bestLoss = avgLoss;
+
+                await SaveCheckpointAsync(model, optimizer, runId, epoch, avgLoss, lr,
+                    batchCount, batchCount * _config.BatchSize, isBest, stoppingToken);
+                await UpdateRunStatusAsync(runId, "running", epoch, bestLoss, stoppingToken);
+
+                epoch++;
+                epochLoss = 0;
+                batchCount = 0;
+                validBatchCount = 0;
+
+                lr = GetLearningRate(epoch);
+                foreach (var pg in optimizer.ParamGroups)
+                    pg.LearningRate = lr;
+            }
+
+            continue; // keep the ring spinning
         }
 
         var finalStatus = stoppingToken.IsCancellationRequested ? "stopped" : "completed";
@@ -362,6 +415,31 @@ public class Worker : BackgroundService
         long avgSampleBytes = 100_000 + 250;
         int maxSamples = (int)Math.Min(totalSamples, budget / avgSampleBytes);
         return Math.Max(maxSamples, _config.BatchSize);
+    }
+
+    /// <summary>Replace consumed ring buffer slots starting at writeHead.</summary>
+    private async Task<int> BackfillPoolAsync(
+        List<Sample> pool, int writeHead, int count, List<string> allIds, int windowOffset, CancellationToken ct)
+    {
+        await using var scope = _scopeFactory.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<MelShardsContext>();
+
+        int toLoad = Math.Min(count, allIds.Count);
+        int skipPos = windowOffset % allIds.Count;
+
+        var samples = await db.Samples
+            .Where(s => s.Trainable)
+            .OrderBy(s => s.Id)
+            .Skip(skipPos)
+            .Take(toLoad)
+            .AsNoTracking()
+            .ToListAsync(ct);
+
+        for (int i = 0; i < samples.Count; i++)
+            pool[(writeHead + i) % pool.Count] = samples[i];
+
+        _logger.LogInformation("Backfill: wrote {Count} samples at ring pos {Head}", samples.Count, writeHead);
+        return samples.Count;
     }
 
     private async Task<(List<Sample> pool, int nextOffset)> LoadSamplePoolAsync(
