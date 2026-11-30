@@ -51,7 +51,16 @@ public class CheckpointService
             OnnxData = isBest ? modelData : null,
             IsBest = isBest,
         });
-        await db.SaveChangesAsync(ct);
+
+        try
+        {
+            db.Database.SetCommandTimeout(600);
+            await db.SaveChangesAsync(ct);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to save checkpoint epoch {Epoch} — training continues", epoch);
+        }
     }
 
     public async Task<(int runId, int epoch, double bestLoss)?> TryResumeAsync(
