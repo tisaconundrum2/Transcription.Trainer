@@ -443,8 +443,8 @@ public class Worker : BackgroundService
         long totalRam = gcInfo.TotalAvailableMemoryBytes;
         long usedRam = Process.GetCurrentProcess().WorkingSet64;
         long availableRam = totalRam - usedRam;
-        long budget = (long)(availableRam * 0.85);
-        // ~100KB avg sample + overhead
+        long budget = (long)(availableRam * 0.60);
+        // ~100KB avg sample + EF/Npgsql buffer overhead during backfill
         long avgSampleBytes = 100_000 + 250;
         int maxSamples = (int)Math.Min(totalSamples, budget / avgSampleBytes);
         return Math.Max(maxSamples, _config.BatchSize);
