@@ -60,6 +60,8 @@ public sealed class TrainingDbLoggerProvider : ILoggerProvider
 
     internal void Enqueue(TrainingLog entry) => _queue.Enqueue(entry);
 
+    public Task FlushNowAsync() => FlushAsync();
+
     private async Task FlushLoopAsync()
     {
         while (!_cts.Token.IsCancellationRequested)

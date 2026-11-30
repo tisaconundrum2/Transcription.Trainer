@@ -23,6 +23,48 @@ namespace Transcription.Trainer.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("Transcription.Trainer.Data.BatchLoss", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("Batch")
+                        .HasColumnType("integer")
+                        .HasColumnName("batch");
+
+                    b.Property<int>("Epoch")
+                        .HasColumnType("integer")
+                        .HasColumnName("epoch");
+
+                    b.Property<double>("LearningRate")
+                        .HasColumnType("double precision")
+                        .HasColumnName("learning_rate");
+
+                    b.Property<double>("Loss")
+                        .HasColumnType("double precision")
+                        .HasColumnName("loss");
+
+                    b.Property<DateTime>("Timestamp")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("timestamp")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<int>("TrainingRunId")
+                        .HasColumnType("integer")
+                        .HasColumnName("training_run_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TrainingRunId", "Batch");
+
+                    b.ToTable("batch_losses", (string)null);
+                });
+
             modelBuilder.Entity("Transcription.Trainer.Data.Checkpoint", b =>
                 {
                     b.Property<int>("Id")
@@ -280,6 +322,17 @@ namespace Transcription.Trainer.Migrations
                         .HasName("training_runs_pkey");
 
                     b.ToTable("training_runs", (string)null);
+                });
+
+            modelBuilder.Entity("Transcription.Trainer.Data.BatchLoss", b =>
+                {
+                    b.HasOne("Transcription.Trainer.Data.TrainingRun", "TrainingRun")
+                        .WithMany()
+                        .HasForeignKey("TrainingRunId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("TrainingRun");
                 });
 
             modelBuilder.Entity("Transcription.Trainer.Data.Checkpoint", b =>

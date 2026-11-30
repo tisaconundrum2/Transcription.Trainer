@@ -128,16 +128,16 @@
 <div class="row mb-4">
     <div class="col-md-8">
         <div class="card">
-            <div class="card-header">Training Loss</div>
-            <div class="card-body">
-                <canvas id="lossChart" height="300"></canvas>
+            <div class="card-header">Training Loss (batch-level, log scale)</div>
+            <div class="card-body" style="background:#1a1a2e;border-radius:4px;">
+                <canvas id="batchLossChart" height="300"></canvas>
             </div>
         </div>
     </div>
     <div class="col-md-4">
         <div class="card">
             <div class="card-header">Learning Rate</div>
-            <div class="card-body">
+            <div class="card-body" style="background:#1a1a2e;border-radius:4px;">
                 <canvas id="lrChart" height="300"></canvas>
             </div>
         </div>
@@ -189,27 +189,42 @@
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
     <script>
         const runId = @(ViewBag.RunId ?? 0);
-        let lossChart, lrChart;
+        let batchLossChart, lrChart;
+        let lastBatchLossId = 0;
+        const batchLossData = [];
+        const lrData = [];
 
         function initCharts() {
-            const lossCtx = document.getElementById('lossChart').getContext('2d');
-            lossChart = new Chart(lossCtx, {
+            const lossCtx = document.getElementById('batchLossChart').getContext('2d');
+            batchLossChart = new Chart(lossCtx, {
                 type: 'line',
                 data: { labels: [], datasets: [{
-                    label: 'Train Loss',
+                    label: 'Batch Loss',
                     data: [],
-                    borderColor: '#0d6efd',
-                    backgroundColor: 'rgba(13,110,253,0.1)',
+                    borderColor: '#4cc9f0',
+                    backgroundColor: 'rgba(76,201,240,0.08)',
                     fill: true,
-                    tension: 0.3,
-                    pointRadius: 4,
-                    pointBackgroundColor: []
+                    tension: 0.2,
+                    pointRadius: 0,
+                    borderWidth: 1.5,
                 }]},
                 options: {
                     responsive: true,
                     maintainAspectRatio: false,
-                    scales: { y: { beginAtZero: true, title: { display: true, text: 'CTC Loss' } },
-                              x: { title: { display: true, text: 'Epoch' } } },
+                    animation: false,
+                    scales: {
+                        y: {
+                            type: 'logarithmic',
+                            title: { display: true, text: 'CTC Loss', color: '#888' },
+                            ticks: { color: '#888' },
+                            grid: { color: 'rgba(255,255,255,0.05)' },
+                        },
+                        x: {
+                            title: { display: true, text: 'Batch' },
+                            ticks: { color: '#888', maxTicksLimit: 15 },
+                            grid: { color: 'rgba(255,255,255,0.05)' },
+                        }
+                    },
                     plugins: { legend: { display: false } }
                 }
             });
@@ -220,15 +235,19 @@
                 data: { labels: [], datasets: [{
                     label: 'Learning Rate',
                     data: [],
-                    borderColor: '#198754',
+                    borderColor: '#06d6a0',
                     tension: 0.3,
-                    pointRadius: 2
+                    pointRadius: 0,
+                    borderWidth: 1.5,
                 }]},
                 options: {
                     responsive: true,
                     maintainAspectRatio: false,
-                    scales: { y: { title: { display: true, text: 'LR' } },
-                              x: { title: { display: true, text: 'Epoch' } } },
+                    animation: false,
+                    scales: {
+                        y: { title: { display: true, text: 'LR', color: '#888' }, ticks: { color: '#888' }, grid: { color: 'rgba(255,255,255,0.05)' } },
+                        x: { title: { display: true, text: 'Batch' }, ticks: { color: '#888', maxTicksLimit: 15 }, grid: { color: 'rgba(255,255,255,0.05)' } }
+                    },
                     plugins: { legend: { display: false } }
                 }
             });
@@ -236,35 +255,39 @@
 
         async function refresh() {
             if (!runId) return;
-            const res = await fetch(`/api/training/checkpoints/${runId}`);
-            const data = await res.json();
-            if (!data.length) return;
 
-            lossChart.data.labels = data.map(d => d.epoch);
-            lossChart.data.datasets[0].data = data.map(d => d.trainLoss);
-            lossChart.data.datasets[0].pointBackgroundColor = data.map(d =>
-                d.isBest ? '#198754' : '#0d6efd');
-            lossChart.update();
+            // Fetch new batch losses incrementally
+            const blRes = await fetch(`/api/training/batch-losses/${runId}?afterId=${lastBatchLossId}`);
+            const newPoints = await blRes.json();
+            if (newPoints.length) {
+                for (const p of newPoints) {
+                    batchLossData.push(p);
+                    lastBatchLossId = p.id;
+                }
+                batchLossChart.data.labels = batchLossData.map(d => `E${d.epoch}:${d.batch}`);
+                batchLossChart.data.datasets[0].data = batchLossData.map(d => d.loss);
+                batchLossChart.update();
 
-            lrChart.data.labels = data.map(d => d.epoch);
-            lrChart.data.datasets[0].data = data.map(d => d.learningRate);
-            lrChart.update();
+                lrChart.data.labels = batchLossData.map(d => `E${d.epoch}:${d.batch}`);
+                lrChart.data.datasets[0].data = batchLossData.map(d => d.learningRate);
+                lrChart.update();
+            }
 
-            const tbody = document.querySelector('#checkpointTable tbody');
-            tbody.innerHTML = data.map(d => `<tr class="${d.isBest ? 'table-success' : ''}">
-                <td>${d.epoch}</td>
-                <td>${d.trainLoss.toFixed(4)}</td>
-                <td>${d.learningRate.toExponential(2)}</td>
-                <td>${d.batchesTrained}</td>
-                <td>${d.samplesTrained}</td>
-                <td>${d.isBest ? '★' : ''}</td>
-                <td>${new Date(d.createdAt).toLocaleTimeString()}</td>
-            </tr>`).reverse().join('');
-
-            const last = data[data.length - 1];
-            document.getElementById('epoch').textContent = last.epoch;
-            document.getElementById('bestLoss').textContent =
-                Math.min(...data.map(d => d.trainLoss)).toFixed(4);
+            // Checkpoints table
+            const cpRes = await fetch(`/api/training/checkpoints/${runId}`);
+            const cpData = await cpRes.json();
+            if (cpData.length) {
+                const tbody = document.querySelector('#checkpointTable tbody');
+                tbody.innerHTML = cpData.map(d => `<tr class="${d.isBest ? 'table-success' : ''}">
+                    <td>${d.epoch}</td>
+                    <td>${d.trainLoss.toFixed(4)}</td>
+                    <td>${d.learningRate.toExponential(2)}</td>
+                    <td>${d.batchesTrained}</td>
+                    <td>${d.samplesTrained}</td>
+                    <td>${d.isBest ? '★' : ''}</td>
+                    <td>${new Date(d.createdAt).toLocaleTimeString()}</td>
+                </tr>`).reverse().join('');
+            }
         }
 
         async function stopJob(name) {

@@ -60,6 +60,23 @@ public class HomeController : Controller
         return Json(checkpoints);
     }
 
+    [HttpGet("/api/training/batch-losses/{runId}")]
+    public async Task<IActionResult> GetBatchLosses(int runId, [FromQuery] long? afterId = null)
+    {
+        var query = _db.BatchLosses
+            .Where(b => b.TrainingRunId == runId);
+
+        if (afterId.HasValue)
+            query = query.Where(b => b.Id > afterId.Value);
+
+        var losses = await query
+            .OrderBy(b => b.Id)
+            .Select(b => new { b.Id, b.Epoch, b.Batch, b.Loss, b.LearningRate, b.Timestamp })
+            .ToListAsync();
+
+        return Json(losses);
+    }
+
     [HttpGet("/api/training/runs")]
     public async Task<IActionResult> GetRuns()
     {

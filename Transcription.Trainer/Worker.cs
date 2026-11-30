@@ -30,6 +30,21 @@ public class Worker : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        try
+        {
+            await TrainAsync(stoppingToken);
+        }
+        catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+        {
+            _logger.LogError(ex, "Training crashed: {Message}", ex.Message);
+            if (_dbLogProvider is not null)
+                await _dbLogProvider.FlushNowAsync();
+            throw;
+        }
+    }
+
+    private async Task TrainAsync(CancellationToken stoppingToken)
+    {
         var deviceType = cuda.is_available() ? DeviceType.CUDA : DeviceType.CPU;
         var device = new Device(deviceType);
         _logger.LogInformation("Training device: {Device}", deviceType);
@@ -251,6 +266,7 @@ public class Worker : BackgroundService
                     var runningAvg = epochLoss / validBatchCount;
                     LatestMetrics = CollectMetrics();
                     await UpdateRunProgressAsync(runId, epoch, batchCount, stepsPerEpoch, runningAvg, stoppingToken);
+                    await SaveBatchLossAsync(runId, epoch, batchCount, lossVal, lr, stoppingToken);
                 }
             }
 
@@ -288,7 +304,22 @@ public class Worker : BackgroundService
         _logger.LogInformation("Training {Status}", finalStatus);
     }
 
-    /// <summary>Cosine annealing with linear warmup.</summary>
+    private async Task SaveBatchLossAsync(int runId, int epoch, int batch, double loss, double lr, CancellationToken ct)
+    {
+        await using var scope = _scopeFactory.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<MelShardsContext>();
+        db.BatchLosses.Add(new BatchLoss
+        {
+            TrainingRunId = runId,
+            Epoch = epoch,
+            Batch = batch,
+            Loss = loss,
+            LearningRate = lr,
+            Timestamp = DateTime.UtcNow,
+        });
+        await db.SaveChangesAsync(ct);
+    }
+
     private double GetLearningRate(int epoch)
     {
         if (epoch <= _config.WarmupEpochs)

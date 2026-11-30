@@ -21,6 +21,8 @@ public partial class MelShardsContext : DbContext
 
     public virtual DbSet<TrainingLog> TrainingLogs { get; set; }
 
+    public virtual DbSet<BatchLoss> BatchLosses { get; set; }
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.Entity<Sample>(entity =>
@@ -135,6 +137,22 @@ public partial class MelShardsContext : DbContext
                 .WithMany()
                 .HasForeignKey(e => e.TrainingRunId);
             entity.HasIndex(e => new { e.TrainingRunId, e.Id });
+        });
+
+        modelBuilder.Entity<BatchLoss>(entity =>
+        {
+            entity.ToTable("batch_losses");
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).HasColumnName("id");
+            entity.Property(e => e.TrainingRunId).HasColumnName("training_run_id");
+            entity.Property(e => e.Epoch).HasColumnName("epoch");
+            entity.Property(e => e.Batch).HasColumnName("batch");
+            entity.Property(e => e.Loss).HasColumnName("loss");
+            entity.Property(e => e.LearningRate).HasColumnName("learning_rate");
+            entity.Property(e => e.Timestamp)
+                .HasDefaultValueSql("now()")
+                .HasColumnName("timestamp");
+            entity.HasIndex(e => new { e.TrainingRunId, e.Batch });
         });
 
         OnModelCreatingPartial(modelBuilder);
