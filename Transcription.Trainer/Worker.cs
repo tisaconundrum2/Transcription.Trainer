@@ -166,7 +166,10 @@ public class Worker : BackgroundService
             }
 
             // Extract batch from ring buffer
-            var batchSize = Math.Min(_config.BatchSize, poolReady - poolOffset);
+            int available = poolReady >= pool.Count
+                ? pool.Count  // fully populated, ring wraps freely
+                : poolReady - poolOffset;
+            var batchSize = Math.Min(_config.BatchSize, available);
             if (batchSize <= 0) { await Task.Delay(100, stoppingToken); continue; }
             var currentBatch = pool.GetRange(poolOffset, batchSize);
             poolOffset = (poolOffset + batchSize) % pool.Count;
