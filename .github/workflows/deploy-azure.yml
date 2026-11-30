@@ -72,10 +72,19 @@ jobs:
             --user-assigned /subscriptions/${{ secrets.AZURE_SUBSCRIPTION_ID }}/resourcegroups/${{ env.RESOURCE_GROUP }}/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-trainer-web \
             --only-show-errors 2>/dev/null || true
 
-      - name: Update training worker job image
+      - name: Update training worker job image (does not start or restart running jobs)
         run: |
-          az containerapp job update \
-            -n trainer-worker \
-            -g fetchit-speech-to-text \
+          RUNNING=$(az containerapp job execution list \
+            -n trainer-worker -g fetchit-speech-to-text \
             --subscription ${{ secrets.AZURE_SUBSCRIPTION_ID }} \
-            --image ${{ env.IMAGE_PREFIX }}-worker:${{ env.IMAGE_SHA }}
+            --query "[?properties.status=='Running'].name" -o tsv 2>/dev/null)
+          if [ -n "$RUNNING" ]; then
+            echo "Worker job is running ($RUNNING) — skipping image update to avoid disruption"
+          else
+            az containerapp job update \
+              -n trainer-worker \
+              -g fetchit-speech-to-text \
+              --subscription ${{ secrets.AZURE_SUBSCRIPTION_ID }} \
+              --image ${{ env.IMAGE_PREFIX }}-worker:${{ env.IMAGE_SHA }}
+            echo "Worker image updated to ${{ env.IMAGE_SHA }}"
+          fi
