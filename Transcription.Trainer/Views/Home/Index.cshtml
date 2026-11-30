@@ -152,6 +152,39 @@
 </div>
 
 <div class="row mb-4">
+    <div class="col-md-6">
+        <div class="card">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <span>Sample Pool Health</span>
+                <span class="badge" id="poolBadge">—</span>
+            </div>
+            <div class="card-body" style="background:#1a1a2e;border-radius:4px;">
+                <canvas id="poolChart" height="200"></canvas>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-6">
+        <div class="card">
+            <div class="card-header">Pool Fill %</div>
+            <div class="card-body">
+                <div class="d-flex align-items-center mb-2">
+                    <span class="me-2">Fill:</span>
+                    <div class="progress flex-grow-1" style="height:20px;">
+                        <div class="progress-bar bg-info" id="poolFillBar" style="width:0%"></div>
+                    </div>
+                    <span class="ms-2" id="poolFillText">—</span>
+                </div>
+                <div class="small text-muted">
+                    <span>Size: <strong id="poolSizeText">—</strong></span>
+                    <span class="ms-3">Capacity: <strong id="poolCapText">—</strong></span>
+                    <span class="ms-3">Backfilling: <strong id="poolBackfillText">—</strong></span>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="row mb-4">
     <div class="col-12">
         <div class="card">
             <div class="card-header d-flex justify-content-between align-items-center">
@@ -193,10 +226,12 @@
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
     <script>
         const runId = @(ViewBag.RunId ?? 0);
-        let batchLossChart, lrChart;
+        let batchLossChart, lrChart, poolChart;
         let lastBatchLossId = 0;
         const batchLossData = [];
         const lrData = [];
+        const poolData = [];
+        const MAX_POOL_POINTS = 200;
 
         function initCharts() {
             const lossCtx = document.getElementById('batchLossChart').getContext('2d');
@@ -234,6 +269,49 @@
             });
 
             const lrCtx = document.getElementById('lrChart').getContext('2d');
+            const poolCtx = document.getElementById('poolChart').getContext('2d');
+            poolChart = new Chart(poolCtx, {
+                type: 'line',
+                data: { labels: [], datasets: [
+                    {
+                        label: 'Pool Size',
+                        data: [],
+                        borderColor: '#4cc9f0',
+                        backgroundColor: 'rgba(76,201,240,0.1)',
+                        fill: true,
+                        tension: 0.3,
+                        pointRadius: 0,
+                        borderWidth: 1.5,
+                    },
+                    {
+                        label: 'Capacity',
+                        data: [],
+                        borderColor: 'rgba(255,255,255,0.3)',
+                        borderDash: [5, 5],
+                        pointRadius: 0,
+                        borderWidth: 1,
+                    }
+                ]},
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    animation: false,
+                    scales: {
+                        y: {
+                            beginAtZero: true,
+                            title: { display: true, text: 'Samples', color: '#888' },
+                            ticks: { color: '#888' },
+                            grid: { color: 'rgba(255,255,255,0.05)' },
+                        },
+                        x: {
+                            ticks: { color: '#888', maxTicksLimit: 10 },
+                            grid: { color: 'rgba(255,255,255,0.05)' },
+                        }
+                    },
+                    plugins: { legend: { labels: { color: '#888' } } }
+                }
+            });
+
             lrChart = new Chart(lrCtx, {
                 type: 'line',
                 data: { labels: [], datasets: [{
@@ -403,6 +481,29 @@
                     if (run.metricsJson) {
                         try {
                             const m = JSON.parse(run.metricsJson);
+
+                            // Pool health
+                            if (m.PoolCapacity > 0) {
+                                const pct = (m.PoolSize / m.PoolCapacity * 100).toFixed(1);
+                                const now = new Date().toLocaleTimeString();
+                                poolData.push({ time: now, size: m.PoolSize, cap: m.PoolCapacity });
+                                if (poolData.length > MAX_POOL_POINTS) poolData.shift();
+                                poolChart.data.labels = poolData.map(d => d.time);
+                                poolChart.data.datasets[0].data = poolData.map(d => d.size);
+                                poolChart.data.datasets[1].data = poolData.map(d => d.cap);
+                                poolChart.update();
+
+                                document.getElementById('poolFillBar').style.width = pct + '%';
+                                document.getElementById('poolFillBar').className = 'progress-bar ' +
+                                    (pct < 20 ? 'bg-danger' : pct < 50 ? 'bg-warning' : 'bg-info');
+                                document.getElementById('poolFillText').textContent = pct + '%';
+                                document.getElementById('poolSizeText').textContent = m.PoolSize.toLocaleString();
+                                document.getElementById('poolCapText').textContent = m.PoolCapacity.toLocaleString();
+                                document.getElementById('poolBackfillText').textContent = m.PoolBackfilling ? 'Yes' : 'No';
+                                const badge = document.getElementById('poolBadge');
+                                badge.textContent = m.PoolBackfilling ? 'backfilling' : 'idle';
+                                badge.className = 'badge ' + (m.PoolBackfilling ? 'bg-warning' : 'bg-success');
+                            }
                             document.getElementById('metricsRow').style.display = '';
                             if (m.GpuMemUsedMb != null && m.GpuMemTotalMb) {
                                 const gpuPct = (m.GpuMemUsedMb / m.GpuMemTotalMb * 100).toFixed(0);

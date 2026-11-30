@@ -1,0 +1,108 @@
+using Microsoft.EntityFrameworkCore;
+using Transcription.Trainer.Data;
+using Transcription.Trainer.Models;
+using TorchSharp;
+using static TorchSharp.torch;
+
+namespace Transcription.Trainer.Services;
+
+public class CheckpointService
+{
+    private readonly IServiceScopeFactory _scopeFactory;
+    private readonly ILogger<CheckpointService> _logger;
+
+    public CheckpointService(IServiceScopeFactory scopeFactory, ILogger<CheckpointService> logger)
+    {
+        _scopeFactory = scopeFactory;
+        _logger = logger;
+    }
+
+    public async Task SaveAsync(
+        GrassmannTranscriptionModel model, optim.Optimizer optimizer,
+        int runId, int epoch, double loss, double lr,
+        int batches, int samples, bool isBest, CancellationToken ct)
+    {
+        var modelData = SaveModelToBytes(model);
+        var optimizerData = SaveOptimizerToBytes(optimizer);
+
+        _logger.LogInformation("Checkpoint epoch {Epoch}: model={ModelKB}KB optimizer={OptKB}KB",
+            epoch, modelData.Length / 1024, optimizerData.Length / 1024);
+
+        await using var scope = _scopeFactory.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<MelShardsContext>();
+
+        if (isBest)
+        {
+            await db.Checkpoints
+                .Where(c => c.TrainingRunId == runId && c.IsBest)
+                .ExecuteUpdateAsync(s => s.SetProperty(c => c.IsBest, false), ct);
+        }
+
+        db.Checkpoints.Add(new Checkpoint
+        {
+            TrainingRunId = runId,
+            Epoch = epoch,
+            TrainLoss = loss,
+            LearningRate = lr,
+            BatchesTrained = batches,
+            SamplesTrained = samples,
+            ModelData = modelData,
+            OptimizerData = optimizerData,
+            OnnxData = isBest ? modelData : null,
+            IsBest = isBest,
+        });
+        await db.SaveChangesAsync(ct);
+    }
+
+    public async Task<(int runId, int epoch, double bestLoss)?> TryResumeAsync(
+        GrassmannTranscriptionModel model, optim.Optimizer optimizer,
+        Device device, CancellationToken ct)
+    {
+        await using var scope = _scopeFactory.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<MelShardsContext>();
+
+        var latest = await db.Checkpoints
+            .Include(c => c.TrainingRun)
+            .Where(c => c.TrainingRun.Status == "running" || c.TrainingRun.Status == "stopped")
+            .OrderByDescending(c => c.CreatedAt)
+            .FirstOrDefaultAsync(ct);
+
+        if (latest?.ModelData is null || latest.OptimizerData is null)
+            return null;
+
+        try
+        {
+            using (var ms = new MemoryStream(latest.ModelData))
+                model.load(ms);
+            model.to(device);
+
+            using (var ms = new MemoryStream(latest.OptimizerData))
+            using (var reader = new BinaryReader(ms))
+                ((TorchSharp.Modules.OptimizerHelper)optimizer).load_state_dict(reader);
+
+            var bestLoss = latest.TrainingRun.BestLoss ?? latest.TrainLoss;
+            return (latest.TrainingRunId, latest.Epoch, bestLoss);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to load checkpoint from DB, starting fresh");
+            return null;
+        }
+    }
+
+    private static byte[] SaveModelToBytes(nn.Module model)
+    {
+        using var ms = new MemoryStream();
+        model.save(ms);
+        return ms.ToArray();
+    }
+
+    private static byte[] SaveOptimizerToBytes(optim.Optimizer optimizer)
+    {
+        using var ms = new MemoryStream();
+        using var writer = new BinaryWriter(ms);
+        ((TorchSharp.Modules.OptimizerHelper)optimizer).save_state_dict(writer);
+        writer.Flush();
+        return ms.ToArray();
+    }
+}

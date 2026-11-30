@@ -2,6 +2,8 @@ using Azure.Identity;
 using Azure.ResourceManager;
 using Transcription.Trainer;
 using Transcription.Trainer.Data;
+using Transcription.Trainer.Models;
+using Transcription.Trainer.Services;
 using Microsoft.EntityFrameworkCore;
 
 // RUN_MODE: "web" = dashboard only, "worker" = training only, unset = both (dev)
@@ -25,9 +27,17 @@ if (mode != "worker")
 
 if (mode != "web")
 {
+    var config = new GrassmannConfig();
+    builder.Configuration.GetSection("Training").Bind(config);
+    builder.Services.AddSingleton(config);
     builder.Services.AddSingleton<Transcription.Trainer.Logging.TrainingDbLoggerProvider>();
     builder.Services.AddSingleton<ILoggerProvider>(sp =>
         sp.GetRequiredService<Transcription.Trainer.Logging.TrainingDbLoggerProvider>());
+    builder.Services.AddSingleton<SamplePoolService>();
+    builder.Services.AddSingleton<CheckpointService>();
+    builder.Services.AddSingleton<TrainingRunService>();
+    builder.Services.AddSingleton<MetricsService>();
+    builder.Services.AddSingleton<BatchPreparationService>();
     builder.Services.AddHostedService<Worker>();
 }
 
