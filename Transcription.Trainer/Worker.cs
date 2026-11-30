@@ -82,22 +82,21 @@ public class Worker : BackgroundService
         _logger.LogInformation("Trainable samples: {Count}", totalSamples);
         int stepsPerEpoch = (int)Math.Ceiling((double)totalSamples / _config.BatchSize);
 
-        // Pre-shuffle all IDs once; rotate window each epoch so every sample is seen
         var allIds = await LoadShuffledIdsAsync(stoppingToken);
         int poolWindowOffset = 0;
 
-        // Compute pool size once from initial RAM budget, reuse for all subsequent loads
+        // Measure RAM after model+CUDA are loaded so budget reflects actual availability
         int poolSize = ComputePoolSize(totalSamples);
-        int coldStartSize = poolSize / 10; // load 10% to start training fast
-        _logger.LogInformation("Pool size: {PoolSize}, cold start: {ColdStart}", poolSize, coldStartSize);
+        int coldStartSize = Math.Max(poolSize / 10, _config.BatchSize);
+        _logger.LogInformation("Pool capacity: {PoolSize}, cold start: {ColdStart}", poolSize, coldStartSize);
 
-        // Quick initial load — just enough to start training
-        var (pool, nextWindowOffset) = await LoadSamplePoolAsync(allIds, poolWindowOffset, coldStartSize, stoppingToken);
+        // Fixed-capacity pool — backfill can only replace slots, never grow
+        var pool = new Sample[poolSize];
+        var (initialSamples, nextWindowOffset) = await LoadSamplePoolAsync(allIds, poolWindowOffset, coldStartSize, stoppingToken);
         poolWindowOffset = nextWindowOffset;
-
-        // Pad the pool to full size with empty slots that backfill will populate
-        while (pool.Count < poolSize)
-            pool.Add(null!);
+        for (int i = 0; i < initialSamples.Count; i++)
+            pool[i] = initialSamples[i];
+        initialSamples = null; // free the temp list
 
         // Ring buffer state: reader (poolOffset) chases writer (backfillHead)
         int poolOffset = 0;
@@ -113,9 +112,10 @@ public class Worker : BackgroundService
             var capturedHead = backfillHead;
             var capturedOffset = poolWindowOffset;
             var capturedChunk = Math.Min(backfillChunkSize, poolSize - coldStartSize);
+            var capturedReader = 0; // reader starts at 0
             backfillTask = Task.Run(async () =>
             {
-                backfillWritten = await BackfillPoolAsync(pool, capturedHead, capturedChunk, allIds, capturedOffset, stoppingToken);
+                backfillWritten = await BackfillPoolAsync(pool, capturedHead, capturedChunk, capturedReader, allIds, capturedOffset, stoppingToken);
             });
             _logger.LogInformation("Initial backfill started: filling slots {Start}-{End}", capturedHead, capturedHead + capturedChunk - 1);
         }
@@ -133,16 +133,16 @@ public class Worker : BackgroundService
 
         while (epoch <= _config.Epochs && !stoppingToken.IsCancellationRequested)
         {
-            // Kick off backfill when reader is far enough ahead of backfillHead
-            int consumed = (poolOffset - backfillHead + pool.Count) % pool.Count;
+            int consumed = (poolOffset - backfillHead + pool.Length) % pool.Length;
             if (backfillTask is null && consumed >= backfillChunkSize)
             {
                 var capturedHead = backfillHead;
                 var capturedOffset = poolWindowOffset;
                 var capturedChunk = Math.Min(backfillChunkSize, consumed);
+                var capturedReader = poolOffset;
                 backfillTask = Task.Run(async () =>
                 {
-                    backfillWritten = await BackfillPoolAsync(pool, capturedHead, capturedChunk, allIds, capturedOffset, stoppingToken);
+                    backfillWritten = await BackfillPoolAsync(pool, capturedHead, capturedChunk, capturedReader, allIds, capturedOffset, stoppingToken);
                 });
             }
 
@@ -150,8 +150,8 @@ public class Worker : BackgroundService
             if (backfillTask is not null && backfillTask.IsCompleted)
             {
                 await backfillTask;
-                poolReady = Math.Min(poolReady + backfillWritten, pool.Count);
-                backfillHead = (backfillHead + backfillWritten) % pool.Count;
+                poolReady = Math.Min(poolReady + backfillWritten, pool.Length);
+                backfillHead = (backfillHead + backfillWritten) % pool.Length;
                 poolWindowOffset += backfillWritten;
                 if (poolWindowOffset >= allIds.Count)
                 {
@@ -162,14 +162,14 @@ public class Worker : BackgroundService
             }
 
             // Wait if reader is about to overtake available data
-            if (poolOffset >= poolReady && poolReady < pool.Count)
+            if (poolOffset >= poolReady && poolReady < pool.Length)
             {
                 if (backfillTask is not null)
                 {
                     _logger.LogInformation("Waiting for backfill at offset {Offset}/{Ready}", poolOffset, poolReady);
                     await backfillTask;
-                    poolReady = Math.Min(poolReady + backfillWritten, pool.Count);
-                    backfillHead = (backfillHead + backfillWritten) % pool.Count;
+                    poolReady = Math.Min(poolReady + backfillWritten, pool.Length);
+                    backfillHead = (backfillHead + backfillWritten) % pool.Length;
                     poolWindowOffset += backfillWritten;
                     if (poolWindowOffset >= allIds.Count)
                     {
@@ -180,14 +180,13 @@ public class Worker : BackgroundService
                 }
             }
 
-            // Extract batch from ring buffer
-            int available = poolReady >= pool.Count
-                ? pool.Count  // fully populated, ring wraps freely
+            int available = poolReady >= pool.Length
+                ? pool.Length
                 : poolReady - poolOffset;
             var batchSize = Math.Min(_config.BatchSize, available);
             if (batchSize <= 0) { await Task.Delay(100, stoppingToken); continue; }
-            var currentBatch = pool.GetRange(poolOffset, batchSize);
-            poolOffset = (poolOffset + batchSize) % pool.Count;
+            var currentBatch = new ArraySegment<Sample>(pool, poolOffset, batchSize).ToList();
+            poolOffset = (poolOffset + batchSize) % pool.Length;
 
             using var scope = NewDisposeScope();
             var (melTensor, melLengths, targetTensor, targetLengths) = PrepareBatch(currentBatch, device);
@@ -453,12 +452,22 @@ public class Worker : BackgroundService
 
     /// <summary>Replace consumed ring buffer slots starting at writeHead.</summary>
     private async Task<int> BackfillPoolAsync(
-        List<Sample> pool, int writeHead, int count, List<string> allIds, int windowOffset, CancellationToken ct)
+        Sample[] pool, int writeHead, int count, int readerPos, List<string> allIds, int windowOffset, CancellationToken ct)
     {
+        // Guard: never write into the zone the reader is about to consume
+        int gap = (readerPos - writeHead + pool.Length) % pool.Length;
+        if (gap == 0) gap = pool.Length; // fully consumed = safe to write all
+        int safeCount = Math.Min(count, gap - _config.BatchSize);
+        if (safeCount <= 0)
+        {
+            _logger.LogWarning("Backfill skipped: writer at {Write} too close to reader at {Read}", writeHead, readerPos);
+            return 0;
+        }
+
         await using var scope = _scopeFactory.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<MelShardsContext>();
 
-        int toLoad = Math.Min(count, allIds.Count);
+        int toLoad = Math.Min(safeCount, allIds.Count);
         int skipPos = windowOffset % allIds.Count;
 
         var samples = await db.Samples
@@ -470,9 +479,10 @@ public class Worker : BackgroundService
             .ToListAsync(ct);
 
         for (int i = 0; i < samples.Count; i++)
-            pool[(writeHead + i) % pool.Count] = samples[i];
+            pool[(writeHead + i) % pool.Length] = samples[i];
 
-        _logger.LogInformation("Backfill: wrote {Count} samples at ring pos {Head}", samples.Count, writeHead);
+        _logger.LogInformation("Backfill: wrote {Count} samples at ring pos {Head} (reader at {Reader})",
+            samples.Count, writeHead, readerPos);
         return samples.Count;
     }
 
