@@ -81,17 +81,30 @@ public abstract class HuggingFaceDownloaderBase : IDatasetDownloader
         var samples = new List<Sample>();
         using var reader = ParquetReader.CreateAsync(stream).GetAwaiter().GetResult();
 
+        var dataFields = reader.Schema.GetDataFields();
         _logger.LogInformation("  Parquet schema: {Fields}",
-            string.Join(", ", reader.Schema.GetDataFields().Select(f => $"{f.Path}:{f.ClrType.Name}")));
+            string.Join(", ", dataFields.Select(f => $"{f.Path}:{f.ClrType.Name}")));
         _logger.LogInformation("  Row groups: {Count}", reader.RowGroupCount);
+
+        var idField = FindField(dataFields, GetIdColumnName());
+        var textField = FindField(dataFields, GetTextColumnName());
+        // HF parquet nests audio as struct: audio/bytes, audio/path
+        var audioField = FindField(dataFields, "audio/bytes") ?? FindField(dataFields, "audio.bytes");
+
+        if (idField is null || textField is null || audioField is null)
+        {
+            _logger.LogWarning("  Missing required columns: id={Id}, text={Text}, audio={Audio}",
+                idField?.Path.ToString() ?? "NOT FOUND", textField?.Path.ToString() ?? "NOT FOUND", audioField?.Path.ToString() ?? "NOT FOUND");
+            return samples;
+        }
 
         for (int rowGroup = 0; rowGroup < reader.RowGroupCount; rowGroup++)
         {
             using var rgReader = reader.OpenRowGroupReader(rowGroup);
 
-            var ids = ReadStringColumn(rgReader, GetIdColumnName());
-            var texts = ReadStringColumn(rgReader, GetTextColumnName());
-            var audioData = ReadAudioColumn(rgReader);
+            var ids = ReadColumn<string>(rgReader, idField);
+            var texts = ReadColumn<string>(rgReader, textField);
+            var audioData = ReadColumn<byte[]>(rgReader, audioField);
 
             if (ids is null || texts is null || audioData is null) continue;
 
@@ -212,42 +225,20 @@ public abstract class HuggingFaceDownloaderBase : IDatasetDownloader
         return pcm;
     }
 
-    private string[]? ReadStringColumn(ParquetRowGroupReader rgReader, string name)
+    private static DataField? FindField(DataField[] fields, string name) =>
+        fields.FirstOrDefault(f => f.Path.ToString().Equals(name, StringComparison.OrdinalIgnoreCase));
+
+    private T?[]? ReadColumn<T>(ParquetRowGroupReader rgReader, DataField field)
     {
         try
         {
-            var col = rgReader.ReadColumnAsync(new DataField<string>(name)).GetAwaiter().GetResult();
-            return col.Data.Cast<string>().ToArray();
+            var col = rgReader.ReadColumnAsync(field).GetAwaiter().GetResult();
+            return col.Data.Cast<T?>().ToArray();
         }
         catch (Exception ex)
         {
-            _logger.LogWarning("  Failed to read column '{Name}': {Msg}", name, ex.Message);
+            _logger.LogWarning("  Failed to read column '{Path}': {Msg}", field.Path, ex.Message);
             return null;
-        }
-    }
-
-    private byte[]?[]? ReadAudioColumn(ParquetRowGroupReader rgReader)
-    {
-        // HF parquet stores audio as a struct column {bytes: binary, path: string}
-        // Parquet.Net flattens nested columns with dot notation
-        try
-        {
-            var col = rgReader.ReadColumnAsync(new DataField<byte[]>("audio.bytes")).GetAwaiter().GetResult();
-            return col.Data.Cast<byte[]?>().ToArray();
-        }
-        catch (Exception ex1)
-        {
-            _logger.LogWarning("  Failed to read 'audio.bytes': {Msg}", ex1.Message);
-            try
-            {
-                var col = rgReader.ReadColumnAsync(new DataField<byte[]>("audio")).GetAwaiter().GetResult();
-                return col.Data.Cast<byte[]?>().ToArray();
-            }
-            catch (Exception ex2)
-            {
-                _logger.LogWarning("  Failed to read 'audio': {Msg}", ex2.Message);
-                return null;
-            }
         }
     }
 
