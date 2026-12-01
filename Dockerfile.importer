@@ -8,7 +8,7 @@ COPY Transcription.Importer/Transcription.Importer.csproj Transcription.Importer
 RUN dotnet restore Transcription.Importer/Transcription.Importer.csproj
 COPY Transcription.Trainer/ Transcription.Trainer/
 COPY Transcription.Importer/ Transcription.Importer/
-RUN dotnet publish Transcription.Importer/Transcription.Importer.csproj -c Release -o /app/publish --no-restore
+RUN dotnet publish Transcription.Importer/Transcription.Importer.csproj -c Release -o /app/publish --no-restore -p:ErrorOnDuplicatePublishOutputFiles=false
 
 FROM base AS final
 WORKDIR /app
