@@ -66,6 +66,9 @@ public class Worker : BackgroundService
         int startEpoch = 1;
         double bestLoss = double.MaxValue;
         int runId = 0;
+        byte[]? cachedModelBytes = null;
+        byte[]? cachedOptimizerBytes = null;
+        int cachedEpoch = 0;
 
         var resumeInfo = await _checkpoints.TryResumeAsync(model, optimizer, device, stoppingToken);
         if (resumeInfo is not null)
@@ -194,36 +197,35 @@ public class Worker : BackgroundService
             {
                 _logger.LogError("NaN detected in model parameters at epoch {Epoch} batch {Batch} — reloading last checkpoint",
                     epoch, batchCount + 1);
-                var recovery = await _checkpoints.TryResumeAsync(model, optimizer, device, stoppingToken, runId);
-                if (recovery is not null)
+
+                // Always create a fresh model to avoid corrupted TorchSharp state
+                model = new GrassmannTranscriptionModel(_config);
+                model.to(device);
+                optimizer = optim.AdamW(model.parameters(), _config.LearningRate, weight_decay: _config.WeightDecay);
+
+                if (cachedModelBytes is not null)
                 {
-                    _logger.LogInformation("Recovered from checkpoint epoch {Epoch}", recovery.Value.epoch);
-                    epoch = recovery.Value.epoch;
-                    bestLoss = recovery.Value.bestLoss;
-                    epochLoss = 0;
-                    batchCount = 0;
-                    validBatchCount = 0;
-                    consecutiveSkips = 0;
-                    lr = GetLearningRate(epoch);
-                    foreach (var pg in optimizer.ParamGroups)
-                        pg.LearningRate = lr;
+                    using (var ms = new MemoryStream(cachedModelBytes)) model.load(ms);
+                    model.to(device);
+                    using (var ms = new MemoryStream(cachedOptimizerBytes!))
+                    using (var reader = new BinaryReader(ms))
+                        ((TorchSharp.Modules.OptimizerHelper)optimizer).load_state_dict(reader);
+                    _logger.LogInformation("Recovered from in-memory checkpoint (epoch {Epoch})", cachedEpoch);
+                    epoch = cachedEpoch;
                 }
                 else
                 {
-                    _logger.LogWarning("No checkpoint available — reinitializing model from scratch");
-                    model = new GrassmannTranscriptionModel(_config);
-                    model.to(device);
-                    optimizer = optim.AdamW(model.parameters(), _config.LearningRate, weight_decay: _config.WeightDecay);
+                    _logger.LogWarning("No in-memory checkpoint — starting from scratch");
                     epoch = 1;
                     bestLoss = double.MaxValue;
-                    epochLoss = 0;
-                    batchCount = 0;
-                    validBatchCount = 0;
-                    consecutiveSkips = 0;
-                    lr = GetLearningRate(epoch);
-                    foreach (var pg in optimizer.ParamGroups)
-                        pg.LearningRate = lr;
                 }
+                epochLoss = 0;
+                batchCount = 0;
+                validBatchCount = 0;
+                consecutiveSkips = 0;
+                lr = GetLearningRate(epoch);
+                foreach (var pg in optimizer.ParamGroups)
+                    pg.LearningRate = lr;
                 continue;
             }
 
@@ -252,10 +254,15 @@ public class Worker : BackgroundService
                     await _runs.SaveBatchLossAsync(runId, epoch, batchCount, lossVal, lr, stoppingToken);
                 }
 
-                // Safety checkpoint every 500 batches for NaN recovery
+                // Safety checkpoint every 500 batches
                 if (batchCount % 500 == 0)
                 {
                     var runAvg = epochLoss / validBatchCount;
+                    // In-memory snapshot for instant NaN recovery
+                    using (var ms = new MemoryStream()) { model.save(ms); cachedModelBytes = ms.ToArray(); }
+                    using (var ms = new MemoryStream()) { using var w = new BinaryWriter(ms); ((TorchSharp.Modules.OptimizerHelper)optimizer).save_state_dict(w); w.Flush(); cachedOptimizerBytes = ms.ToArray(); }
+                    cachedEpoch = epoch;
+                    // Also persist to DB
                     await _checkpoints.SaveAsync(model, optimizer, runId, epoch, runAvg, lr,
                         batchCount, batchCount * _config.BatchSize, false, stoppingToken);
                     _logger.LogInformation("Safety checkpoint at epoch {Epoch} batch {Batch}", epoch, batchCount);
