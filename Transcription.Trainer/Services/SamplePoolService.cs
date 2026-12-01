@@ -148,8 +148,10 @@ public class SamplePoolService
 
         _logger.LogInformation("Loading {Count} samples (window offset {Offset})", toLoad, skipPos);
 
-        var samples = await db.Samples
-            .Where(s => s.Trainable)
+        var query = db.Samples.Where(s => s.Trainable);
+        if (_config.Dataset is not null)
+            query = query.Where(s => s.Dataset == _config.Dataset);
+        var samples = await query
             .OrderBy(s => s.Id)
             .Skip(skipPos)
             .Take(toLoad)
@@ -181,7 +183,10 @@ public class SamplePoolService
     {
         await using var scope = _scopeFactory.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<MelShardsContext>();
-        return await db.Samples.CountAsync(s => s.Trainable, ct);
+        var query = db.Samples.Where(s => s.Trainable);
+        if (_config.Dataset is not null)
+            query = query.Where(s => s.Dataset == _config.Dataset);
+        return await query.CountAsync(ct);
     }
 
     private async Task<List<string>> LoadShuffledIdsAsync(CancellationToken ct)
@@ -189,8 +194,10 @@ public class SamplePoolService
         await using var scope = _scopeFactory.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<MelShardsContext>();
 
-        var ids = await db.Samples
-            .Where(s => s.Trainable)
+        var query = db.Samples.Where(s => s.Trainable);
+        if (_config.Dataset is not null)
+            query = query.Where(s => s.Dataset == _config.Dataset);
+        var ids = await query
             .Select(s => s.Id)
             .ToListAsync(ct);
 

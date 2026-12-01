@@ -32,6 +32,9 @@ public class GrassmannConfig
     public int WarmupEpochs { get; set; } = 3;
     public int MaxSeqLen { get; set; } = 2048;
 
+    // Data filtering
+    public string? Dataset { get; set; }
+
     // Vocab: 26 letters + space + apostrophe + blank
     public int VocabSize { get; set; } = 29;
 
