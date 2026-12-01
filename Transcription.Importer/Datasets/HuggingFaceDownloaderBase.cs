@@ -67,9 +67,9 @@ public abstract class HuggingFaceDownloaderBase : IDatasetDownloader
 
     public async Task<Stream> DownloadShardAsync(DatasetShard shard, CancellationToken ct)
     {
-        var ms = new MemoryStream();
-        using var response = await _http.GetAsync(shard.RemoteKey, ct);
+        using var response = await _http.GetAsync(shard.RemoteKey, HttpCompletionOption.ResponseHeadersRead, ct);
         response.EnsureSuccessStatusCode();
+        var ms = new MemoryStream();
         await response.Content.CopyToAsync(ms, ct);
         ms.Position = 0;
         _logger.LogInformation("  Downloaded {Size:F1} MB", ms.Length / 1e6);
