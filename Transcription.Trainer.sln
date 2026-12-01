@@ -2,6 +2,8 @@ Microsoft Visual Studio Solution File, Format Version 12.00
 # Visual Studio Version 17
 VisualStudioVersion = 17.5.340.0
 MinimumVisualStudioVersion = 10.0.40219.1
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Transcription.Importer", "Transcription.Importer\Transcription.Importer.csproj", "{EF0C48BE-F813-49C1-7BF1-87C557B65D4C}"
+EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Transcription.Trainer", "Transcription.Trainer\Transcription.Trainer.csproj", "{2A7566A8-9F51-AFFB-6CA8-50451C80DD55}"
 EndProject
 Global
@@ -10,6 +12,10 @@ Global
 		Release|Any CPU = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{EF0C48BE-F813-49C1-7BF1-87C557B65D4C}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{EF0C48BE-F813-49C1-7BF1-87C557B65D4C}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{EF0C48BE-F813-49C1-7BF1-87C557B65D4C}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{EF0C48BE-F813-49C1-7BF1-87C557B65D4C}.Release|Any CPU.Build.0 = Release|Any CPU
 		{2A7566A8-9F51-AFFB-6CA8-50451C80DD55}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{2A7566A8-9F51-AFFB-6CA8-50451C80DD55}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{2A7566A8-9F51-AFFB-6CA8-50451C80DD55}.Release|Any CPU.ActiveCfg = Release|Any CPU
@@ -19,6 +25,6 @@ Global
 		HideSolutionNode = FALSE
 	EndGlobalSection
 	GlobalSection(ExtensibilityGlobals) = postSolution
-		SolutionGuid = {61038006-080F-42AB-AB85-E0CD35D7B538}
+		SolutionGuid = {9C368C3A-3532-4F9B-A293-794394C23936}
 	EndGlobalSection
 EndGlobal
