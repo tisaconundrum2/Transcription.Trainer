@@ -207,9 +207,8 @@ public class Worker : BackgroundService
                 {
                     using (var ms = new MemoryStream(cachedModelBytes)) model.load(ms);
                     model.to(device);
-                    using (var ms = new MemoryStream(cachedOptimizerBytes!))
-                    using (var reader = new BinaryReader(ms))
-                        ((TorchSharp.Modules.OptimizerHelper)optimizer).load_state_dict(reader);
+                    // Fresh optimizer — state dict keys reference old parameter addresses
+                    optimizer = optim.AdamW(model.parameters(), lr, weight_decay: _config.WeightDecay);
                     _logger.LogInformation("Recovered from in-memory checkpoint (epoch {Epoch})", cachedEpoch);
                     epoch = cachedEpoch;
                 }
