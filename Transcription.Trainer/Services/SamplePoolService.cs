@@ -150,7 +150,7 @@ public class SamplePoolService
 
         var query = db.Samples.Where(s => s.Trainable);
         if (!string.IsNullOrEmpty(_config.Dataset))
-            query = query.Where(s => s.Dataset == _config.Dataset);
+            query = query.Where(s => _config.DatasetList.Contains(s.Dataset));
         var samples = await query
             .OrderBy(s => s.Id)
             .Skip(skipPos)
@@ -185,7 +185,7 @@ public class SamplePoolService
         var db = scope.ServiceProvider.GetRequiredService<MelShardsContext>();
         var query = db.Samples.Where(s => s.Trainable);
         if (!string.IsNullOrEmpty(_config.Dataset))
-            query = query.Where(s => s.Dataset == _config.Dataset);
+            query = query.Where(s => _config.DatasetList.Contains(s.Dataset));
         return await query.CountAsync(ct);
     }
 
@@ -196,7 +196,7 @@ public class SamplePoolService
 
         var query = db.Samples.Where(s => s.Trainable);
         if (!string.IsNullOrEmpty(_config.Dataset))
-            query = query.Where(s => s.Dataset == _config.Dataset);
+            query = query.Where(s => _config.DatasetList.Contains(s.Dataset));
         var ids = await query
             .Select(s => s.Id)
             .ToListAsync(ct);

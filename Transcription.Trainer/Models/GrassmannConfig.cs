@@ -32,8 +32,10 @@ public class GrassmannConfig
     public int WarmupEpochs { get; set; } = 3;
     public int MaxSeqLen { get; set; } = 2048;
 
-    // Data filtering
+    // Data filtering — comma-separated list of dataset names (empty = all)
     public string? Dataset { get; set; }
+    public List<string> DatasetList => string.IsNullOrEmpty(Dataset)
+        ? [] : Dataset.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
 
     // Vocab: 26 letters + space + apostrophe + blank
     public int VocabSize { get; set; } = 29;
