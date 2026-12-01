@@ -35,10 +35,12 @@ public class SamplePoolService
         _allIds = await LoadShuffledIdsAsync(ct);
         _windowOffset = 0;
 
-        _capacity = ComputePoolSize(_allIds.Count);
-        int coldStartSize = Math.Max(_capacity / 10, _config.BatchSize);
+        long avgBytes = await QueryAvgSampleBytesAsync(ct);
+        _capacity = ComputePoolSize(_allIds.Count, avgBytes);
+        int coldStartSize = ComputeColdStartSize(avgBytes);
         _backfillChunkSize = _capacity / 4;
-        _logger.LogInformation("Pool capacity: {Capacity}, cold start: {ColdStart}", _capacity, coldStartSize);
+        _logger.LogInformation("Pool capacity: {Capacity}, cold start: {ColdStart}, avg sample: {AvgKB}KB",
+            _capacity, coldStartSize, avgBytes / 1024);
 
         var initial = await LoadSamplesAsync(0, coldStartSize, ct);
         _windowOffset = coldStartSize;
@@ -205,16 +207,37 @@ public class SamplePoolService
         return ids;
     }
 
-    private static int ComputePoolSize(int totalSamples)
+    private async Task<long> QueryAvgSampleBytesAsync(CancellationToken ct)
+    {
+        await using var scope = _scopeFactory.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<MelShardsContext>();
+        var query = db.Samples.Where(s => s.Trainable);
+        if (!string.IsNullOrEmpty(_config.Dataset))
+            query = query.Where(s => _config.DatasetList.Contains(s.Dataset));
+        var avg = await query.AverageAsync(s => (double)s.MelData.Length, ct);
+        return Math.Max((long)avg + 250, 1024);
+    }
+
+    private static int ComputePoolSize(int totalSamples, long avgSampleBytes)
     {
         var gcInfo = GC.GetGCMemoryInfo();
         long totalRam = gcInfo.TotalAvailableMemoryBytes;
         long usedRam = Process.GetCurrentProcess().WorkingSet64;
         long availableRam = totalRam - usedRam;
         long budget = (long)(availableRam * 0.60);
-        long avgSampleBytes = 100_000 + 250;
         int maxSamples = (int)Math.Min(totalSamples, budget / avgSampleBytes);
         return Math.Max(maxSamples, 32);
+    }
+
+    private int ComputeColdStartSize(long avgSampleBytes)
+    {
+        var gcInfo = GC.GetGCMemoryInfo();
+        long totalRam = gcInfo.TotalAvailableMemoryBytes;
+        long usedRam = Process.GetCurrentProcess().WorkingSet64;
+        long availableRam = totalRam - usedRam;
+        long coldBudget = (long)(availableRam * 0.10);
+        int coldSamples = (int)(coldBudget / avgSampleBytes);
+        return Math.Clamp(coldSamples, _config.BatchSize, _capacity);
     }
 
     private static void ShuffleInPlace<T>(List<T> list)
