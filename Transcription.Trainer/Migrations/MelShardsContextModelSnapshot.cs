@@ -181,6 +181,8 @@ namespace Transcription.Trainer.Migrations
                     b.HasKey("Id")
                         .HasName("samples_pkey");
 
+                    b.HasIndex(new[] { "Dataset" }, "idx_samples_dataset");
+
                     b.HasIndex(new[] { "Frames" }, "idx_samples_frames");
 
                     b.HasIndex(new[] { "SourceShard" }, "idx_samples_shard");

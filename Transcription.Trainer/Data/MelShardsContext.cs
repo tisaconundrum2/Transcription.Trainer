@@ -33,6 +33,8 @@ public partial class MelShardsContext : DbContext
 
             entity.HasIndex(e => e.Frames, "idx_samples_frames");
 
+            entity.HasIndex(e => e.Dataset, "idx_samples_dataset");
+
             entity.HasIndex(e => e.SourceShard, "idx_samples_shard");
 
             entity.HasIndex(e => e.SourceShard, "idx_samples_source_shard");

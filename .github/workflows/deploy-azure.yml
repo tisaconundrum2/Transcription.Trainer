@@ -69,6 +69,7 @@ jobs:
             --only-show-errors 2>/dev/null || true
 
       - name: Update training worker job image (does not start or restart running jobs)
+        continue-on-error: true
         run: |
           RUNNING=$(az containerapp job execution list \
             -n trainer-worker -g fetchit-speech-to-text \
