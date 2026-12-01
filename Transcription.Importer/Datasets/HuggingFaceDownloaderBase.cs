@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Parquet;
@@ -163,47 +162,67 @@ public abstract class HuggingFaceDownloaderBase : IDatasetDownloader
         return text;
     }
 
-    // Decode audio bytes (FLAC/WAV/etc.) to mono PCM float[] at target sample rate via ffmpeg
+    [ThreadStatic] private static FlacStreamDecoder? _flacDecoder;
+
     protected float[]? DecodeAudioToPcm(byte[] audioBytes)
     {
+        if (audioBytes.Length < 4) return null;
         try
         {
-            var psi = new ProcessStartInfo("ffmpeg",
-                $"-i pipe:0 -f s16le -acodec pcm_s16le -ar {_mel.SampleRate} -ac 1 pipe:1")
+            if (audioBytes[0] == 'f' && audioBytes[1] == 'L' &&
+                audioBytes[2] == 'a' && audioBytes[3] == 'C')
             {
-                RedirectStandardInput = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-            };
-            using var proc = Process.Start(psi)!;
+                _flacDecoder ??= new FlacStreamDecoder();
+                return _flacDecoder.DecodeToFloat32Mono(audioBytes);
+            }
 
-            // Write input on background thread to avoid deadlock
-            var writeTask = Task.Run(() =>
-            {
-                proc.StandardInput.BaseStream.Write(audioBytes);
-                proc.StandardInput.BaseStream.Close();
-            });
+            if (audioBytes[0] == 'R' && audioBytes[1] == 'I' &&
+                audioBytes[2] == 'F' && audioBytes[3] == 'F')
+                return DecodeWav(audioBytes);
 
-            using var output = new MemoryStream();
-            proc.StandardOutput.BaseStream.CopyTo(output);
-            writeTask.Wait();
-            proc.WaitForExit(30_000);
-
-            var pcmBytes = output.ToArray();
-            if (pcmBytes.Length < 2) return null;
-
-            int sampleCount = pcmBytes.Length / 2;
-            var pcm = new float[sampleCount];
-            for (int i = 0; i < sampleCount; i++)
-                pcm[i] = BitConverter.ToInt16(pcmBytes, i * 2) / 32768f;
-            return pcm;
-        }
-        catch
-        {
             return null;
         }
+        catch { return null; }
+    }
+
+    private static float[]? DecodeWav(byte[] data)
+    {
+        int pos = 12;
+        int sampleRate = 0, numChannels = 0;
+        ushort bitsPerSample = 0;
+        int dataOffset = -1, dataSize = 0;
+
+        while (pos + 8 <= data.Length)
+        {
+            string chunkId = System.Text.Encoding.ASCII.GetString(data, pos, 4);
+            int chunkSize = BitConverter.ToInt32(data, pos + 4);
+            if (chunkId == "fmt ")
+            {
+                numChannels = BitConverter.ToUInt16(data, pos + 10);
+                sampleRate = BitConverter.ToInt32(data, pos + 12);
+                bitsPerSample = BitConverter.ToUInt16(data, pos + 22);
+            }
+            else if (chunkId == "data")
+            {
+                dataOffset = pos + 8;
+                dataSize = chunkSize;
+                break;
+            }
+            pos += 8 + chunkSize;
+            if (chunkSize % 2 != 0) pos++;
+        }
+
+        if (dataOffset < 0 || bitsPerSample != 16 || numChannels == 0) return null;
+
+        int sampleCount = Math.Min(dataSize, data.Length - dataOffset) / (2 * numChannels);
+        var pcm = new float[sampleCount];
+        int bytePos = dataOffset;
+        for (int i = 0; i < sampleCount; i++)
+        {
+            pcm[i] = BitConverter.ToInt16(data, bytePos) / 32768f;
+            bytePos += 2 * numChannels;
+        }
+        return pcm;
     }
 
     private static DataField? FindField(DataField[] fields, string name) =>
