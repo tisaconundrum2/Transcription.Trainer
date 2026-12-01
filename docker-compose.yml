@@ -18,3 +18,12 @@ services:
     environment:
       - RUN_MODE=worker
       - ConnectionStrings__DefaultConnection=Host=host.docker.internal;Database=melshards;Username=meladmin;Password=melpassword;SSL Mode=Prefer;Command Timeout=300
+
+  importer:
+    build:
+      context: .
+      dockerfile: Dockerfile.importer
+    environment:
+      - DOTNET_ENVIRONMENT=Production
+      - ConnectionStrings__DefaultConnection=Host=host.docker.internal;Database=melshards;Username=meladmin;Password=melpassword;SSL Mode=Prefer;Command Timeout=300
+      - Import__MaxShards=1
