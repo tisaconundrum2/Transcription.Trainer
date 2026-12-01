@@ -79,6 +79,11 @@ public class Worker : BackgroundService
             _logger.LogInformation("Resumed from epoch {Epoch}, best loss={Loss:F4}, run={RunId}",
                 resumeInfo.Value.epoch, bestLoss, runId);
         }
+        else
+        {
+            // Rebuild optimizer after failed resume — load_state_dict may have corrupted internal state
+            optimizer = optim.AdamW(model.parameters(), _config.LearningRate, weight_decay: _config.WeightDecay);
+        }
 
         if (runId == 0)
             runId = await _runs.CreateRunAsync(_config, stoppingToken);
