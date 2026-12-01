@@ -1,0 +1,17 @@
+FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS base
+WORKDIR /app
+
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+WORKDIR /src
+COPY Transcription.Trainer/Transcription.Trainer.csproj Transcription.Trainer/
+COPY Transcription.Importer/Transcription.Importer.csproj Transcription.Importer/
+RUN dotnet restore Transcription.Importer/Transcription.Importer.csproj
+COPY Transcription.Trainer/ Transcription.Trainer/
+COPY Transcription.Importer/ Transcription.Importer/
+RUN dotnet publish Transcription.Importer/Transcription.Importer.csproj -c Release -o /app/publish --no-restore
+
+FROM base AS final
+WORKDIR /app
+COPY --from=build /app/publish .
+ENV DOTNET_ENVIRONMENT=Production
+ENTRYPOINT ["dotnet", "Transcription.Importer.dll"]
