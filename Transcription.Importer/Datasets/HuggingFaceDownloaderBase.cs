@@ -69,11 +69,13 @@ public abstract class HuggingFaceDownloaderBase : IDatasetDownloader
     {
         using var response = await _http.GetAsync(shard.RemoteKey, HttpCompletionOption.ResponseHeadersRead, ct);
         response.EnsureSuccessStatusCode();
-        var ms = new MemoryStream();
-        await response.Content.CopyToAsync(ms, ct);
-        ms.Position = 0;
-        _logger.LogInformation("  Downloaded {Size:F1} MB", ms.Length / 1e6);
-        return ms;
+        // Stream to temp file to avoid OOM on large shards
+        var tmp = new FileStream(Path.GetTempFileName(), FileMode.Create, FileAccess.ReadWrite,
+            FileShare.None, 81920, FileOptions.DeleteOnClose | FileOptions.SequentialScan);
+        await response.Content.CopyToAsync(tmp, ct);
+        tmp.Position = 0;
+        _logger.LogInformation("  Downloaded {Size:F1} MB", tmp.Length / 1e6);
+        return tmp;
     }
 
     public IReadOnlyList<Sample> ParseShard(Stream stream, DatasetShard shard)
