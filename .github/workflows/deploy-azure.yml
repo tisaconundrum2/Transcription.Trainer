@@ -88,3 +88,32 @@ jobs:
               --image ${{ env.IMAGE_PREFIX }}-worker:${{ env.IMAGE_SHA }}
             echo "Worker image updated to ${{ env.IMAGE_SHA }}"
           fi
+
+      - name: Deploy importer job
+        run: |
+          az containerapp job create \
+            -n importer-worker \
+            -g fetchit-speech-to-text \
+            --subscription ${{ secrets.AZURE_SUBSCRIPTION_ID }} \
+            --environment cae-transcription-trainer \
+            --image ${{ env.IMAGE_PREFIX }}-importer:${{ env.IMAGE_SHA }} \
+            --trigger-type Manual \
+            --cpu 2.0 \
+            --memory 4.0Gi \
+            --replica-timeout 86400 \
+            --env-vars \
+              "DOTNET_ENVIRONMENT=Production" \
+              "ConnectionStrings__DefaultConnection=${{ secrets.DB_CONNECTION_STRING }}" \
+              "HF_TOKEN_RD=${{ secrets.HF_TOKEN_RD }}" \
+              "Import__MaxShards=1" \
+            --registry-server ${{ env.REGISTRY }} \
+            --registry-username ${{ github.actor }} \
+            --registry-password ${{ secrets.GHCR_TOKEN }} \
+            --only-show-errors 2>/dev/null || \
+          az containerapp job update \
+            -n importer-worker \
+            -g fetchit-speech-to-text \
+            --subscription ${{ secrets.AZURE_SUBSCRIPTION_ID }} \
+            --image ${{ env.IMAGE_PREFIX }}-importer:${{ env.IMAGE_SHA }} \
+            --set-env-vars \
+              "Import__MaxShards=1"

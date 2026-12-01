@@ -59,3 +59,26 @@ jobs:
           tags: |
             ${{ env.IMAGE_PREFIX }}-worker:latest
             ${{ env.IMAGE_PREFIX }}-worker:${{ github.sha }}
+
+  build-importer:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.importer
+          push: true
+          tags: |
+            ${{ env.IMAGE_PREFIX }}-importer:latest
+            ${{ env.IMAGE_PREFIX }}-importer:${{ github.sha }}
