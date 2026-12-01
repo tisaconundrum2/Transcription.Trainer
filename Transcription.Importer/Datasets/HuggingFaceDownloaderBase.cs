@@ -182,9 +182,37 @@ public abstract class HuggingFaceDownloaderBase : IDatasetDownloader
                 audioBytes[2] == 'F' && audioBytes[3] == 'F')
                 return DecodeWav(audioBytes);
 
+            // OGG/Vorbis: magic bytes "OggS"
+            if (audioBytes[0] == 'O' && audioBytes[1] == 'g' &&
+                audioBytes[2] == 'g' && audioBytes[3] == 'S')
+                return DecodeOgg(audioBytes);
+
             return null;
         }
         catch { return null; }
+    }
+
+    private static float[]? DecodeOgg(byte[] data)
+    {
+        using var ms = new MemoryStream(data);
+        using var vorbis = new NVorbis.VorbisReader(ms);
+        int sampleRate = vorbis.SampleRate;
+        int channels = vorbis.Channels;
+        int totalSamples = (int)(vorbis.TotalSamples * channels);
+        var buf = new float[totalSamples];
+        int read = vorbis.ReadSamples(buf, 0, totalSamples);
+
+        // Downmix to mono
+        int monoCount = read / channels;
+        var pcm = new float[monoCount];
+        for (int i = 0; i < monoCount; i++)
+        {
+            float sum = 0;
+            for (int ch = 0; ch < channels; ch++)
+                sum += buf[i * channels + ch];
+            pcm[i] = sum / channels;
+        }
+        return pcm;
     }
 
     private static float[]? DecodeWav(byte[] data)
