@@ -142,6 +142,10 @@ namespace Transcription.Trainer.Migrations
                         .HasColumnName("created_at")
                         .HasDefaultValueSql("now()");
 
+                    b.Property<string>("Dataset")
+                        .HasColumnType("text")
+                        .HasColumnName("dataset");
+
                     b.Property<short>("Frames")
                         .HasColumnType("smallint")
                         .HasColumnName("frames");

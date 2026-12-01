@@ -50,6 +50,7 @@ public partial class MelShardsContext : DbContext
                 .HasDefaultValue(true)
                 .HasColumnName("trainable");
             entity.Property(e => e.Transcript).HasColumnName("transcript");
+            entity.Property(e => e.Dataset).HasColumnName("dataset");
         });
 
         modelBuilder.Entity<Shard>(entity =>

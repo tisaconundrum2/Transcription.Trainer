@@ -22,4 +22,6 @@ public partial class Sample
     public string? Transcript { get; set; }
 
     public bool Trainable { get; set; }
+
+    public string? Dataset { get; set; }
 }
