@@ -85,7 +85,7 @@ public class CheckpointService
             latest = await query.OrderByDescending(c => c.CreatedAt).FirstOrDefaultAsync(ct);
         }
 
-        if (latest?.ModelData is null || latest.OptimizerData is null)
+        if (latest?.ModelData is null)
             return null;
 
         try
@@ -93,19 +93,29 @@ public class CheckpointService
             using (var ms = new MemoryStream(latest.ModelData))
                 model.load(ms);
             model.to(device);
-
-            using (var ms = new MemoryStream(latest.OptimizerData))
-            using (var reader = new BinaryReader(ms))
-                ((TorchSharp.Modules.OptimizerHelper)optimizer).load_state_dict(reader);
-
-            var bestLoss = latest.TrainingRun.BestLoss ?? latest.TrainLoss;
-            return (latest.TrainingRunId, latest.Epoch, bestLoss);
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Failed to load checkpoint from DB, starting fresh");
+            _logger.LogWarning(ex, "Failed to load model from checkpoint, starting fresh");
             return null;
         }
+
+        if (latest.OptimizerData is not null)
+        {
+            try
+            {
+                using var ms = new MemoryStream(latest.OptimizerData);
+                using var reader = new BinaryReader(ms);
+                ((TorchSharp.Modules.OptimizerHelper)optimizer).load_state_dict(reader);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to load optimizer state, using fresh optimizer");
+            }
+        }
+
+        var bestLoss = latest.TrainingRun.BestLoss ?? latest.TrainLoss;
+        return (latest.TrainingRunId, latest.Epoch, bestLoss);
     }
 
     private static byte[] SaveModelToBytes(nn.Module model)

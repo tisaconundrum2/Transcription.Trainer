@@ -34,6 +34,7 @@ public class GrassmannConfig
 
     // Resume from a specific checkpoint ID (set via env var or API)
     public int? ResumeCheckpointId { get; set; }
+    public int StartEpoch { get; set; } = 1;
 
     // Data filtering — comma-separated list of dataset names (empty = all)
     public string? Dataset { get; set; }

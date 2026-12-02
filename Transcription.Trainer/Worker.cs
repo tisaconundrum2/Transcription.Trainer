@@ -72,32 +72,21 @@ public class Worker : BackgroundService
 
         var resumeInfo = await _checkpoints.TryResumeAsync(model, optimizer, device, stoppingToken,
             checkpointId: _config.ResumeCheckpointId);
-        if (resumeInfo is not null)
+        if (resumeInfo is not null && !_config.ResumeCheckpointId.HasValue)
         {
-            if (_config.ResumeCheckpointId.HasValue)
-            {
-                // Branch: load model weights but start a fresh run
-                startEpoch = resumeInfo.Value.epoch + 1;
-                bestLoss = resumeInfo.Value.bestLoss;
-                optimizer = optim.AdamW(model.parameters(), _config.LearningRate, weight_decay: _config.WeightDecay);
-                _logger.LogInformation("Branched from checkpoint {CpId} epoch {Epoch}, best loss={Loss:F4}",
-                    _config.ResumeCheckpointId, resumeInfo.Value.epoch, bestLoss);
-            }
-            else
-            {
-                // Normal resume: continue the same run
-                startEpoch = resumeInfo.Value.epoch + 1;
-                bestLoss = resumeInfo.Value.bestLoss;
-                runId = resumeInfo.Value.runId;
-                _logger.LogInformation("Resumed from epoch {Epoch}, best loss={Loss:F4}, run={RunId}",
-                    resumeInfo.Value.epoch, bestLoss, runId);
-            }
+            // Normal resume: continue the same run
+            startEpoch = resumeInfo.Value.epoch + 1;
+            bestLoss = resumeInfo.Value.bestLoss;
+            runId = resumeInfo.Value.runId;
+            _logger.LogInformation("Resumed from epoch {Epoch}, best loss={Loss:F4}, run={RunId}",
+                resumeInfo.Value.epoch, bestLoss, runId);
         }
         else
         {
-            // Rebuild optimizer after failed resume — load_state_dict may have corrupted internal state
             optimizer = optim.AdamW(model.parameters(), _config.LearningRate, weight_decay: _config.WeightDecay);
         }
+
+        startEpoch = Math.Max(startEpoch, _config.StartEpoch);
 
         if (runId == 0)
             runId = await _runs.CreateRunAsync(_config, stoppingToken);

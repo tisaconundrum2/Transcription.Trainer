@@ -192,6 +192,7 @@ public class HomeController : Controller
                 };
 
             container.Env.Add(new ContainerAppEnvironmentVariable { Name = "Training__ResumeCheckpointId", Value = request.CheckpointId.ToString() });
+            container.Env.Add(new ContainerAppEnvironmentVariable { Name = "Training__StartEpoch", Value = (checkpoint.Epoch + 1).ToString() });
             if (request.BatchSize > 0)
                 container.Env.Add(new ContainerAppEnvironmentVariable { Name = "Training__BatchSize", Value = request.BatchSize.ToString() });
             if (request.LearningRate > 0)
