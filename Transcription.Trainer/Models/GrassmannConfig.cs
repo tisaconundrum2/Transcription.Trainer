@@ -32,6 +32,9 @@ public class GrassmannConfig
     public int WarmupEpochs { get; set; } = 3;
     public int MaxSeqLen { get; set; } = 2048;
 
+    // Resume from a specific checkpoint ID (set via env var or API)
+    public int? ResumeCheckpointId { get; set; }
+
     // Data filtering — comma-separated list of dataset names (empty = all)
     public string? Dataset { get; set; }
     public List<string> DatasetList => string.IsNullOrEmpty(Dataset)

@@ -70,7 +70,8 @@ public class Worker : BackgroundService
         byte[]? cachedOptimizerBytes = null;
         int cachedEpoch = 0;
 
-        var resumeInfo = await _checkpoints.TryResumeAsync(model, optimizer, device, stoppingToken);
+        var resumeInfo = await _checkpoints.TryResumeAsync(model, optimizer, device, stoppingToken,
+            checkpointId: _config.ResumeCheckpointId);
         if (resumeInfo is not null)
         {
             startEpoch = resumeInfo.Value.epoch + 1;

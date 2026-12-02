@@ -103,6 +103,9 @@ public partial class MelShardsContext : DbContext
             entity.ToTable("checkpoints");
 
             entity.HasIndex(e => new { e.TrainingRunId, e.Epoch }, "idx_checkpoints_run_epoch");
+            entity.HasIndex(e => new { e.TrainingRunId, e.CreatedAt }, "idx_checkpoints_run_created");
+            entity.HasIndex(e => new { e.TrainingRunId, e.IsBest }, "idx_checkpoints_run_best")
+                .HasFilter("is_best = true");
 
             entity.Property(e => e.Id).HasColumnName("id");
             entity.Property(e => e.TrainingRunId).HasColumnName("training_run_id");

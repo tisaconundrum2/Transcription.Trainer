@@ -218,23 +218,23 @@ public class SamplePoolService
         return Math.Max((long)avg + 250, 1024);
     }
 
-    private static long GetPoolBudget()
+    private static long GetPoolBudget(int percent = 60)
     {
         long totalRam = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes;
         const long modelReserve = 12L * 1024 * 1024 * 1024; // model + optimizer + CUDA
         long poolRam = Math.Max(totalRam - modelReserve, 1L * 1024 * 1024 * 1024);
-        return (long)(poolRam * 0.60);
+        return (long)(poolRam * percent / 100.0);
     }
 
     private static int ComputePoolSize(int totalSamples, long avgSampleBytes)
     {
-        int maxSamples = (int)Math.Min(totalSamples, GetPoolBudget() / avgSampleBytes);
+        int maxSamples = (int)Math.Min(totalSamples, GetPoolBudget(60) / avgSampleBytes);
         return Math.Max(maxSamples, 32);
     }
 
     private int ComputeColdStartSize(long avgSampleBytes)
     {
-        int coldSamples = (int)(GetPoolBudget() * 0.15 / avgSampleBytes);
+        int coldSamples = (int)(GetPoolBudget(5) / avgSampleBytes);
         return Math.Clamp(coldSamples, _config.BatchSize, _capacity);
     }
 

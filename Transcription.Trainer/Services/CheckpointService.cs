@@ -54,7 +54,7 @@ public class CheckpointService
 
         try
         {
-            db.Database.SetCommandTimeout(600);
+            db.Database.SetCommandTimeout(1200);
             await db.SaveChangesAsync(ct);
         }
         catch (Exception ex)
@@ -65,19 +65,25 @@ public class CheckpointService
 
     public async Task<(int runId, int epoch, double bestLoss)?> TryResumeAsync(
         GrassmannTranscriptionModel model, optim.Optimizer optimizer,
-        Device device, CancellationToken ct, int? specificRunId = null)
+        Device device, CancellationToken ct, int? specificRunId = null, int? checkpointId = null)
     {
         await using var scope = _scopeFactory.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<MelShardsContext>();
 
-        var query = db.Checkpoints.Include(c => c.TrainingRun).AsQueryable();
-        query = specificRunId.HasValue
-            ? query.Where(c => c.TrainingRunId == specificRunId.Value)
-            : query.Where(c => c.TrainingRun.Status == "running" || c.TrainingRun.Status == "stopped");
-
-        var latest = await query
-            .OrderByDescending(c => c.CreatedAt)
-            .FirstOrDefaultAsync(ct);
+        Checkpoint? latest;
+        if (checkpointId.HasValue)
+        {
+            latest = await db.Checkpoints.Include(c => c.TrainingRun)
+                .FirstOrDefaultAsync(c => c.Id == checkpointId.Value, ct);
+        }
+        else
+        {
+            var query = db.Checkpoints.Include(c => c.TrainingRun).AsQueryable();
+            query = specificRunId.HasValue
+                ? query.Where(c => c.TrainingRunId == specificRunId.Value)
+                : query.Where(c => c.TrainingRun.Status == "running" || c.TrainingRun.Status == "stopped");
+            latest = await query.OrderByDescending(c => c.CreatedAt).FirstOrDefaultAsync(ct);
+        }
 
         if (latest?.ModelData is null || latest.OptimizerData is null)
             return null;
