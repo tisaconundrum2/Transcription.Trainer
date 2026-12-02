@@ -247,6 +247,10 @@
                         <input type="number" class="form-control form-control-sm" id="branchEpochs" value="50">
                     </div>
                 </div>
+                <div class="mt-2">
+                    <label class="form-label small mb-0">Datasets</label>
+                    <div id="branchDatasets" class="d-flex flex-wrap gap-2 mt-1"></div>
+                </div>
             </div>
             <div class="modal-footer">
                 <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
@@ -658,21 +662,32 @@
                 panel.removeChild(panel.firstChild);
         }
 
-        function openBranch(cpId, epoch, loss, lr) {
+        async function openBranch(cpId, epoch, loss, lr) {
             document.getElementById('branchCpId').value = cpId;
             document.getElementById('branchCpLabel').textContent = `#${cpId} (epoch ${epoch}, loss ${loss.toFixed(4)})`;
             document.getElementById('branchLR').value = lr.toExponential(2);
+            try {
+                const res = await fetch('/api/training/datasets');
+                const datasets = await res.json();
+                const container = document.getElementById('branchDatasets');
+                container.innerHTML = datasets.map(d => `<div class="form-check">
+                    <input class="form-check-input" type="checkbox" value="${d}" id="ds_${d}" checked>
+                    <label class="form-check-label small" for="ds_${d}">${d}</label>
+                </div>`).join('');
+            } catch {}
             new bootstrap.Modal(document.getElementById('branchModal')).show();
         }
 
         async function submitBranch() {
             const log = document.getElementById('jobLog');
             try {
+                const checked = [...document.querySelectorAll('#branchDatasets input:checked')].map(cb => cb.value);
                 const body = {
                     checkpointId: parseInt(document.getElementById('branchCpId').value),
                     batchSize: parseInt(document.getElementById('branchBatchSize').value),
                     learningRate: parseFloat(document.getElementById('branchLR').value),
                     epochs: parseInt(document.getElementById('branchEpochs').value),
+                    dataset: checked.join(','),
                 };
                 const res = await fetch('/api/training/branch', {
                     method: 'POST',
