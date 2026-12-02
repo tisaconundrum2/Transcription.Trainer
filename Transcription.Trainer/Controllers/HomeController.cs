@@ -127,11 +127,15 @@ public class HomeController : Controller
             {
                 // Must include image when overriding containers
                 var jobData = (await job.GetAsync()).Value.Data;
-                var baseImage = jobData.Template.Containers[0].Image;
-                var container = new JobExecutionContainer { Name = "trainer-worker", Image = baseImage };
-                // Carry over base env vars so RUN_MODE and connection string aren't lost
-                foreach (var env in jobData.Template.Containers[0].Env)
+                var baseContainer = jobData.Template.Containers[0];
+                var container = new JobExecutionContainer { Name = "trainer-worker", Image = baseContainer.Image };
+                foreach (var env in baseContainer.Env)
                     container.Env.Add(new ContainerAppEnvironmentVariable { Name = env.Name, Value = env.Value });
+                if (baseContainer.Resources is not null)
+                {
+                    container.Resources.Cpu = baseContainer.Resources.Cpu;
+                    container.Resources.Memory = baseContainer.Resources.Memory;
+                }
                 if (request.BatchSize > 0)
                     container.Env.Add(new ContainerAppEnvironmentVariable { Name = "Training__BatchSize", Value = request.BatchSize.ToString() });
                 if (request.LearningRate > 0)
@@ -175,10 +179,15 @@ public class HomeController : Controller
             }
 
             var jobData = (await job.GetAsync()).Value.Data;
-            var baseImage = jobData.Template.Containers[0].Image;
-            var container = new JobExecutionContainer { Name = "trainer-worker", Image = baseImage };
-            foreach (var env in jobData.Template.Containers[0].Env)
+            var baseContainer = jobData.Template.Containers[0];
+            var container = new JobExecutionContainer { Name = "trainer-worker", Image = baseContainer.Image };
+            foreach (var env in baseContainer.Env)
                 container.Env.Add(new ContainerAppEnvironmentVariable { Name = env.Name, Value = env.Value });
+            if (baseContainer.Resources is not null)
+            {
+                container.Resources.Cpu = baseContainer.Resources.Cpu;
+                container.Resources.Memory = baseContainer.Resources.Memory;
+            }
 
             container.Env.Add(new ContainerAppEnvironmentVariable { Name = "Training__ResumeCheckpointId", Value = request.CheckpointId.ToString() });
             if (request.BatchSize > 0)
