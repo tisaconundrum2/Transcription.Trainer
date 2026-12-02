@@ -489,19 +489,35 @@
                     status === 'Finished' ? 'bg-secondary' :
                     status === 'Failed' ? 'bg-danger' : 'bg-secondary');
 
+                // Fetch runs to match executions by start time
+                let runs = [];
+                try { const rr = await fetch('/api/training/runs'); runs = await rr.json(); } catch {}
+
                 tbody.innerHTML = execs.slice(0, 5).map(e => {
                     const rs = e.properties?.status || e.status || '?';
                     const s = rs === 'Succeeded' ? 'Finished' : rs;
                     const name = e.name || '—';
-                    const started = e.startTime
-                        ? new Date(e.startTime).toLocaleString()
-                        : e.properties?.startTime
-                            ? new Date(e.properties.startTime).toLocaleString() : '—';
+                    const execStart = e.startTime || e.properties?.startTime;
+                    const started = execStart ? new Date(execStart).toLocaleString() : '—';
                     const canStop = ['Running', 'Unknown', 'Processing'].includes(s);
                     const stopBtn = canStop
                         ? `<button class="btn btn-sm btn-outline-danger" onclick="stopJob('${name}')">Stop</button>`
                         : '';
-                    return `<tr><td>${name}</td><td>${s}</td><td>${started}</td><td></td><td>${stopBtn}</td></tr>`;
+                    // Find the run that started closest after this execution
+                    let logsBtn = '';
+                    if (execStart) {
+                        const et = new Date(execStart).getTime();
+                        const match = runs.reduce((best, r) => {
+                            const rt = new Date(r.startedAt).getTime();
+                            const diff = rt - et;
+                            if (diff >= 0 && diff < 300000 && (!best || diff < best.diff))
+                                return { id: r.id, diff };
+                            return best;
+                        }, null);
+                        if (match)
+                            logsBtn = `<button class="btn btn-sm btn-outline-info" onclick="switchRun(${match.id})">Logs</button>`;
+                    }
+                    return `<tr><td>${name}</td><td>${s}</td><td>${started}</td><td>${logsBtn}</td><td>${stopBtn}</td></tr>`;
                 }).join('');
             } catch { }
 
