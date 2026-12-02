@@ -213,10 +213,44 @@
                             <th>Samples</th>
                             <th>Best</th>
                             <th>Time</th>
+                            <th></th>
                         </tr>
                     </thead>
                     <tbody></tbody>
                 </table>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="branchModal" tabindex="-1">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">Branch from Checkpoint</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <p class="text-muted mb-3">Starting a new training run from checkpoint <strong id="branchCpLabel"></strong></p>
+                <input type="hidden" id="branchCpId">
+                <div class="row g-2">
+                    <div class="col-4">
+                        <label class="form-label small mb-0">Batch Size</label>
+                        <input type="number" class="form-control form-control-sm" id="branchBatchSize" value="32">
+                    </div>
+                    <div class="col-4">
+                        <label class="form-label small mb-0">Learning Rate</label>
+                        <input type="text" class="form-control form-control-sm" id="branchLR" value="3e-4">
+                    </div>
+                    <div class="col-4">
+                        <label class="form-label small mb-0">Epochs</label>
+                        <input type="number" class="form-control form-control-sm" id="branchEpochs" value="50">
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" class="btn btn-primary" onclick="submitBranch()">Branch & Start</button>
             </div>
         </div>
     </div>
@@ -369,6 +403,7 @@
                     <td>${d.samplesTrained}</td>
                     <td>${d.isBest ? '★' : ''}</td>
                     <td>${new Date(d.createdAt).toLocaleTimeString()}</td>
+                    <td><button class="btn btn-sm btn-outline-primary" onclick="openBranch(${d.id}, ${d.epoch}, ${d.trainLoss.toFixed(4)}, ${d.learningRate})">Branch</button></td>
                 </tr>`).reverse().join('');
             }
         }
@@ -621,6 +656,40 @@
             // Keep last 500 lines
             while (panel.childNodes.length > 500)
                 panel.removeChild(panel.firstChild);
+        }
+
+        function openBranch(cpId, epoch, loss, lr) {
+            document.getElementById('branchCpId').value = cpId;
+            document.getElementById('branchCpLabel').textContent = `#${cpId} (epoch ${epoch}, loss ${loss.toFixed(4)})`;
+            document.getElementById('branchLR').value = lr.toExponential(2);
+            new bootstrap.Modal(document.getElementById('branchModal')).show();
+        }
+
+        async function submitBranch() {
+            const log = document.getElementById('jobLog');
+            try {
+                const body = {
+                    checkpointId: parseInt(document.getElementById('branchCpId').value),
+                    batchSize: parseInt(document.getElementById('branchBatchSize').value),
+                    learningRate: parseFloat(document.getElementById('branchLR').value),
+                    epochs: parseInt(document.getElementById('branchEpochs').value),
+                };
+                const res = await fetch('/api/training/branch', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(body),
+                });
+                const data = await res.json();
+                bootstrap.Modal.getInstance(document.getElementById('branchModal')).hide();
+                if (res.ok) {
+                    log.innerHTML = `<div class="text-success">✓ ${data.message}</div>` + log.innerHTML;
+                    refreshJobStatus();
+                } else {
+                    log.innerHTML = `<div class="text-danger">✗ ${data.error}</div>` + log.innerHTML;
+                }
+            } catch (e) {
+                log.innerHTML = `<div class="text-danger">✗ ${e.message}</div>` + log.innerHTML;
+            }
         }
 
         initCharts();

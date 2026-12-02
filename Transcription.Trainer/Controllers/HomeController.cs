@@ -47,6 +47,7 @@ public class HomeController : Controller
             .OrderBy(c => c.Epoch)
             .Select(c => new
             {
+                c.Id,
                 c.Epoch,
                 c.TrainLoss,
                 c.LearningRate,
@@ -151,6 +152,56 @@ public class HomeController : Controller
     }
 
     public record TrainingStartRequest(int BatchSize = 0, float LearningRate = 0, int Epochs = 0);
+
+    [HttpPost("/api/training/branch")]
+    public async Task<IActionResult> BranchFromCheckpoint([FromBody] BranchRequest request)
+    {
+        try
+        {
+            var checkpoint = await _db.Checkpoints.FindAsync(request.CheckpointId);
+            if (checkpoint is null)
+                return NotFound(new { error = $"Checkpoint {request.CheckpointId} not found" });
+
+            var job = await GetJobResourceAsync();
+
+            var stopped = new List<string>();
+            await foreach (var exec in job.GetContainerAppJobExecutions())
+            {
+                if (exec.Data.Status?.ToString() is "Running" or "Processing" or "Unknown")
+                {
+                    try { await exec.StopExecutionJobAsync(Azure.WaitUntil.Started); stopped.Add(exec.Data.Name); }
+                    catch { }
+                }
+            }
+
+            var jobData = (await job.GetAsync()).Value.Data;
+            var baseImage = jobData.Template.Containers[0].Image;
+            var container = new JobExecutionContainer { Name = "trainer-worker", Image = baseImage };
+            foreach (var env in jobData.Template.Containers[0].Env)
+                container.Env.Add(new ContainerAppEnvironmentVariable { Name = env.Name, Value = env.Value });
+
+            container.Env.Add(new ContainerAppEnvironmentVariable { Name = "Training__ResumeCheckpointId", Value = request.CheckpointId.ToString() });
+            if (request.BatchSize > 0)
+                container.Env.Add(new ContainerAppEnvironmentVariable { Name = "Training__BatchSize", Value = request.BatchSize.ToString() });
+            if (request.LearningRate > 0)
+                container.Env.Add(new ContainerAppEnvironmentVariable { Name = "Training__LearningRate", Value = request.LearningRate.ToString() });
+            if (request.Epochs > 0)
+                container.Env.Add(new ContainerAppEnvironmentVariable { Name = "Training__Epochs", Value = request.Epochs.ToString() });
+
+            var template = new ContainerAppJobExecutionTemplate();
+            template.Containers.Add(container);
+            var operation = await job.StartAsync(Azure.WaitUntil.Started, template);
+
+            var stoppedMsg = stopped.Count > 0 ? $" (stopped {string.Join(", ", stopped)})" : "";
+            return Ok(new { message = $"Branched from checkpoint {request.CheckpointId} (epoch {checkpoint.Epoch}, loss {checkpoint.TrainLoss:F4}){stoppedMsg}" });
+        }
+        catch (Exception ex)
+        {
+            return StatusCode(500, new { error = ex.Message });
+        }
+    }
+
+    public record BranchRequest(int CheckpointId, int BatchSize = 0, float LearningRate = 0, int Epochs = 0);
 
     [HttpPost("/api/training/stop/{executionName}")]
     public async Task<IActionResult> StopTrainingJob(string executionName)
