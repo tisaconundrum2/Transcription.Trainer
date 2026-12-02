@@ -92,6 +92,9 @@ public class Worker : BackgroundService
         if (_dbLogProvider is not null)
             _dbLogProvider.RunId = runId;
 
+        _logger.LogInformation("Run {RunId} started — bs={BatchSize} lr={LR} epochs={Epochs} dataset={Dataset} resumeCp={CpId}",
+            runId, _config.BatchSize, _config.LearningRate, _config.Epochs, _config.Dataset ?? "all", _config.ResumeCheckpointId?.ToString() ?? "none");
+
         await _runs.UpdateStatusAsync(runId, "running", startEpoch, bestLoss, stoppingToken);
 
         var totalSamples = await _pool.CountTrainableSamplesAsync(stoppingToken);
