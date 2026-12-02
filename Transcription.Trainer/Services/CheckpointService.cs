@@ -69,6 +69,9 @@ public class CheckpointService
     {
         await using var scope = _scopeFactory.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<MelShardsContext>();
+        db.Database.SetCommandTimeout(1200);
+
+        Console.WriteLine($"[{DateTime.UtcNow:HH:mm:ss}] Loading checkpoint{(checkpointId.HasValue ? $" {checkpointId}" : " (latest)")}...");
 
         Checkpoint? latest;
         if (checkpointId.HasValue)
@@ -84,6 +87,9 @@ public class CheckpointService
                 : query.Where(c => c.TrainingRun.Status == "running" || c.TrainingRun.Status == "stopped");
             latest = await query.OrderByDescending(c => c.CreatedAt).FirstOrDefaultAsync(ct);
         }
+
+        Console.WriteLine($"[{DateTime.UtcNow:HH:mm:ss}] Checkpoint query complete: " +
+            (latest is not null ? $"id={latest.Id} epoch={latest.Epoch} model={latest.ModelData?.Length / 1024}KB" : "none"));
 
         if (latest?.ModelData is null)
             return null;
