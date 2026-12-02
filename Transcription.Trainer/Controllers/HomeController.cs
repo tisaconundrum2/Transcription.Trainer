@@ -132,10 +132,11 @@ public class HomeController : Controller
                 foreach (var env in baseContainer.Env)
                     container.Env.Add(new ContainerAppEnvironmentVariable { Name = env.Name, Value = env.Value });
                 if (baseContainer.Resources is not null)
-                {
-                    container.Resources.Cpu = baseContainer.Resources.Cpu;
-                    container.Resources.Memory = baseContainer.Resources.Memory;
-                }
+                    container.Resources = new AppContainerResources
+                    {
+                        Cpu = baseContainer.Resources.Cpu,
+                        Memory = baseContainer.Resources.Memory,
+                    };
                 if (request.BatchSize > 0)
                     container.Env.Add(new ContainerAppEnvironmentVariable { Name = "Training__BatchSize", Value = request.BatchSize.ToString() });
                 if (request.LearningRate > 0)
@@ -184,10 +185,11 @@ public class HomeController : Controller
             foreach (var env in baseContainer.Env)
                 container.Env.Add(new ContainerAppEnvironmentVariable { Name = env.Name, Value = env.Value });
             if (baseContainer.Resources is not null)
-            {
-                container.Resources.Cpu = baseContainer.Resources.Cpu;
-                container.Resources.Memory = baseContainer.Resources.Memory;
-            }
+                container.Resources = new AppContainerResources
+                {
+                    Cpu = baseContainer.Resources.Cpu,
+                    Memory = baseContainer.Resources.Memory,
+                };
 
             container.Env.Add(new ContainerAppEnvironmentVariable { Name = "Training__ResumeCheckpointId", Value = request.CheckpointId.ToString() });
             if (request.BatchSize > 0)
