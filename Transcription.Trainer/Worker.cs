@@ -74,11 +74,24 @@ public class Worker : BackgroundService
             checkpointId: _config.ResumeCheckpointId);
         if (resumeInfo is not null)
         {
-            startEpoch = resumeInfo.Value.epoch + 1;
-            bestLoss = resumeInfo.Value.bestLoss;
-            runId = resumeInfo.Value.runId;
-            _logger.LogInformation("Resumed from epoch {Epoch}, best loss={Loss:F4}, run={RunId}",
-                resumeInfo.Value.epoch, bestLoss, runId);
+            if (_config.ResumeCheckpointId.HasValue)
+            {
+                // Branch: load model weights but start a fresh run
+                startEpoch = resumeInfo.Value.epoch + 1;
+                bestLoss = resumeInfo.Value.bestLoss;
+                optimizer = optim.AdamW(model.parameters(), _config.LearningRate, weight_decay: _config.WeightDecay);
+                _logger.LogInformation("Branched from checkpoint {CpId} epoch {Epoch}, best loss={Loss:F4}",
+                    _config.ResumeCheckpointId, resumeInfo.Value.epoch, bestLoss);
+            }
+            else
+            {
+                // Normal resume: continue the same run
+                startEpoch = resumeInfo.Value.epoch + 1;
+                bestLoss = resumeInfo.Value.bestLoss;
+                runId = resumeInfo.Value.runId;
+                _logger.LogInformation("Resumed from epoch {Epoch}, best loss={Loss:F4}, run={RunId}",
+                    resumeInfo.Value.epoch, bestLoss, runId);
+            }
         }
         else
         {
