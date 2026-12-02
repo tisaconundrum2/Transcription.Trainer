@@ -218,25 +218,23 @@ public class SamplePoolService
         return Math.Max((long)avg + 250, 1024);
     }
 
+    private static long GetPoolBudget()
+    {
+        long totalRam = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes;
+        const long modelReserve = 12L * 1024 * 1024 * 1024; // model + optimizer + CUDA
+        long poolRam = Math.Max(totalRam - modelReserve, 1L * 1024 * 1024 * 1024);
+        return (long)(poolRam * 0.60);
+    }
+
     private static int ComputePoolSize(int totalSamples, long avgSampleBytes)
     {
-        var gcInfo = GC.GetGCMemoryInfo();
-        long totalRam = gcInfo.TotalAvailableMemoryBytes;
-        long usedRam = Process.GetCurrentProcess().WorkingSet64;
-        long availableRam = totalRam - usedRam;
-        long budget = (long)(availableRam * 0.60);
-        int maxSamples = (int)Math.Min(totalSamples, budget / avgSampleBytes);
+        int maxSamples = (int)Math.Min(totalSamples, GetPoolBudget() / avgSampleBytes);
         return Math.Max(maxSamples, 32);
     }
 
     private int ComputeColdStartSize(long avgSampleBytes)
     {
-        var gcInfo = GC.GetGCMemoryInfo();
-        long totalRam = gcInfo.TotalAvailableMemoryBytes;
-        long usedRam = Process.GetCurrentProcess().WorkingSet64;
-        long availableRam = totalRam - usedRam;
-        long coldBudget = (long)(availableRam * 0.10);
-        int coldSamples = (int)(coldBudget / avgSampleBytes);
+        int coldSamples = (int)(GetPoolBudget() * 0.15 / avgSampleBytes);
         return Math.Clamp(coldSamples, _config.BatchSize, _capacity);
     }
 
