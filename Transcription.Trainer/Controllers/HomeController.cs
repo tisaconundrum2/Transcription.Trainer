@@ -359,7 +359,7 @@ public class HomeController : Controller
                     await Response.Body.FlushAsync(HttpContext.RequestAborted);
                 }
 
-                await Task.Delay(3000, HttpContext.RequestAborted);
+                await Task.Delay(1000, HttpContext.RequestAborted);
             }
         }
         catch (OperationCanceledException) { }
