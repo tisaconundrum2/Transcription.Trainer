@@ -224,7 +224,8 @@ public class HomeController : Controller
         }
         catch (Exception ex)
         {
-            return StatusCode(500, new { error = ex.Message });
+            var msg = ex.InnerException?.Message ?? ex.Message;
+            return StatusCode(500, new { error = msg });
         }
     }
 
