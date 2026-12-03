@@ -92,9 +92,12 @@ public class Worker : BackgroundService
         }
 
         startEpoch = Math.Max(startEpoch, _config.StartEpoch);
+        // When branching, treat Epochs as additional epochs from startEpoch
+        if (startEpoch > _config.Epochs)
+            _config.Epochs = startEpoch + _config.Epochs - 1;
 
-        _logger.LogInformation("Run {RunId} started — bs={BatchSize} lr={LR} epochs={Epochs} dataset={Dataset} resumeCp={CpId}",
-            runId, _config.BatchSize, _config.LearningRate, _config.Epochs, _config.Dataset ?? "all", _config.ResumeCheckpointId?.ToString() ?? "none");
+        _logger.LogInformation("Run {RunId} started — bs={BatchSize} lr={LR} epochs={Start}-{End} dataset={Dataset} resumeCp={CpId}",
+            runId, _config.BatchSize, _config.LearningRate, startEpoch, _config.Epochs, _config.Dataset ?? "all", _config.ResumeCheckpointId?.ToString() ?? "none");
 
         await _runs.UpdateStatusAsync(runId, "running", startEpoch, bestLoss, stoppingToken);
 
@@ -306,7 +309,8 @@ public class Worker : BackgroundService
 
         var finalStatus = stoppingToken.IsCancellationRequested ? "stopped" : "completed";
         await _runs.UpdateStatusAsync(runId, finalStatus, _config.Epochs, bestLoss, stoppingToken);
-        _logger.LogInformation("Training {Status}", finalStatus);
+        _logger.LogInformation("Training {Status} — epochs {Start}-{End}, best loss={Loss:F4}",
+            finalStatus, startEpoch, epoch - 1, bestLoss);
     }
 
     private List<string> FindBadSamples(List<Sample> batch, GrassmannTranscriptionModel model, nn.Module ctcLoss, Device device)
