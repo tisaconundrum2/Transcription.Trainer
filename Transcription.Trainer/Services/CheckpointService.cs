@@ -64,7 +64,7 @@ public class CheckpointService
     }
 
     public async Task<(int runId, int epoch, double bestLoss)?> TryResumeAsync(
-        GrassmannTranscriptionModel model, optim.Optimizer optimizer,
+        GrassmannTranscriptionModel model,
         Device device, CancellationToken ct, int? specificRunId = null, int? checkpointId = null)
     {
         await using var scope = _scopeFactory.CreateAsyncScope();
@@ -104,20 +104,6 @@ public class CheckpointService
         {
             _logger.LogWarning(ex, "Failed to load model from checkpoint, starting fresh");
             return null;
-        }
-
-        if (latest.OptimizerData is not null)
-        {
-            try
-            {
-                using var ms = new MemoryStream(latest.OptimizerData);
-                using var reader = new BinaryReader(ms);
-                ((TorchSharp.Modules.OptimizerHelper)optimizer).load_state_dict(reader);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Failed to load optimizer state, using fresh optimizer");
-            }
         }
 
         var bestLoss = latest.TrainingRun.BestLoss ?? latest.TrainLoss;

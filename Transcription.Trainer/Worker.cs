@@ -70,20 +70,17 @@ public class Worker : BackgroundService
         byte[]? cachedOptimizerBytes = null;
         int cachedEpoch = 0;
 
-        var resumeInfo = await _checkpoints.TryResumeAsync(model, optimizer, device, stoppingToken,
+        var resumeInfo = await _checkpoints.TryResumeAsync(model, device, stoppingToken,
             checkpointId: _config.ResumeCheckpointId);
+        // Always rebuild optimizer — load_state_dict corrupts internal state on failure
+        optimizer = optim.AdamW(model.parameters(), _config.LearningRate, weight_decay: _config.WeightDecay);
         if (resumeInfo is not null && !_config.ResumeCheckpointId.HasValue)
         {
-            // Normal resume: continue the same run
             startEpoch = resumeInfo.Value.epoch + 1;
             bestLoss = resumeInfo.Value.bestLoss;
             runId = resumeInfo.Value.runId;
             _logger.LogInformation("Resumed from epoch {Epoch}, best loss={Loss:F4}, run={RunId}",
                 resumeInfo.Value.epoch, bestLoss, runId);
-        }
-        else
-        {
-            optimizer = optim.AdamW(model.parameters(), _config.LearningRate, weight_decay: _config.WeightDecay);
         }
 
         startEpoch = Math.Max(startEpoch, _config.StartEpoch);
