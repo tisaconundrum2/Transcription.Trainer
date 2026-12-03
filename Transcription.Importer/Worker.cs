@@ -91,6 +91,7 @@ public class Worker(
             }
             catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             {
+                Console.Error.WriteLine($"[IMPORT ERROR] Dataset {downloader.DatasetName} failed: {ex}");
                 logger.LogError(ex, "Dataset {Dataset} failed: {Message}", downloader.DatasetName, ex.Message);
             }
         }
