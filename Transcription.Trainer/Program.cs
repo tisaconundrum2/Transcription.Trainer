@@ -43,6 +43,23 @@ if (mode != "web")
 
 var app = builder.Build();
 
+// Resolve RunId from CorrelationId before worker starts so logging works from the first line
+if (mode != "web")
+{
+    var config = app.Services.GetRequiredService<GrassmannConfig>();
+    if (!string.IsNullOrEmpty(config.CorrelationId))
+    {
+        using var scope = app.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<MelShardsContext>();
+        var run = db.TrainingRuns.FirstOrDefault(r => r.CorrelationId == config.CorrelationId);
+        if (run is not null)
+        {
+            var provider = app.Services.GetRequiredService<Transcription.Trainer.Logging.TrainingDbLoggerProvider>();
+            provider.RunId = run.Id;
+        }
+    }
+}
+
 if (mode != "worker")
 {
     if (!app.Environment.IsDevelopment())
