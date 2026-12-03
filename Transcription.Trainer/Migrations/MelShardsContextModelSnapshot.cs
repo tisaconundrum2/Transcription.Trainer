@@ -285,6 +285,10 @@ namespace Transcription.Trainer.Migrations
                         .HasColumnType("jsonb")
                         .HasColumnName("config");
 
+                    b.Property<string>("CorrelationId")
+                        .HasColumnType("text")
+                        .HasColumnName("correlation_id");
+
                     b.Property<int?>("CurrentBatch")
                         .HasColumnType("integer")
                         .HasColumnName("current_batch");
@@ -330,6 +334,10 @@ namespace Transcription.Trainer.Migrations
 
                     b.HasKey("Id")
                         .HasName("training_runs_pkey");
+
+                    b.HasIndex(new[] { "CorrelationId" }, "idx_training_runs_correlation")
+                        .IsUnique()
+                        .HasFilter("correlation_id IS NOT NULL");
 
                     b.ToTable("training_runs", (string)null);
                 });

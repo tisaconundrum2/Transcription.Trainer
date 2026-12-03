@@ -503,22 +503,14 @@
                     const stopBtn = canStop
                         ? `<button class="btn btn-sm btn-outline-danger" onclick="stopJob('${name}')">Stop</button>`
                         : '';
-                    // Find the run closest to this execution's start (before or after, within 10 min)
                     let logsBtn = '';
-                    if (execStart) {
-                        const et = new Date(execStart).getTime();
-                        const match = runs.reduce((best, r) => {
-                            const rt = new Date(r.startedAt).getTime();
-                            const diff = Math.abs(rt - et);
-                            if (diff < 600000 && (!best || diff < best.diff))
-                                return { id: r.id, diff };
-                            return best;
-                        }, null);
+                    const corrId = e.correlationId;
+                    if (corrId) {
+                        const match = runs.find(r => r.correlationId === corrId);
                         if (match)
                             logsBtn = `<button class="btn btn-sm btn-outline-info" onclick="switchRun(${match.id})">Logs</button>`;
                     }
-                    // For running executions, always link to the latest running run
-                    if (!logsBtn && s === 'Running' && runs.length > 0)
+                    if (!logsBtn && runs.length > 0)
                         logsBtn = `<button class="btn btn-sm btn-outline-info" onclick="switchRun(${runs[0].id})">Logs</button>`;
                     return `<tr><td>${name}</td><td>${s}</td><td>${started}</td><td>${logsBtn}</td><td>${stopBtn}</td></tr>`;
                 }).join('');

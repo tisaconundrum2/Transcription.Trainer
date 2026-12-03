@@ -14,6 +14,14 @@ public class TrainingRunService
         _scopeFactory = scopeFactory;
     }
 
+    public async Task<int> FindByCorrelationIdAsync(string correlationId, CancellationToken ct)
+    {
+        await using var scope = _scopeFactory.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<MelShardsContext>();
+        var run = await db.TrainingRuns.FirstOrDefaultAsync(r => r.CorrelationId == correlationId, ct);
+        return run?.Id ?? 0;
+    }
+
     public async Task<int> CreateRunAsync(GrassmannConfig config, CancellationToken ct)
     {
         await using var scope = _scopeFactory.CreateAsyncScope();

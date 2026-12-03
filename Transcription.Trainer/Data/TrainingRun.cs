@@ -33,5 +33,7 @@ public partial class TrainingRun
 
     public string? Status { get; set; }
 
+    public string? CorrelationId { get; set; }
+
     public ICollection<Checkpoint> Checkpoints { get; set; } = new List<Checkpoint>();
 }

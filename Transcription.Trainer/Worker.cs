@@ -70,6 +70,16 @@ public class Worker : BackgroundService
         byte[]? cachedOptimizerBytes = null;
         int cachedEpoch = 0;
 
+        // If a correlation ID was provided, find the pre-created run and set up logging immediately
+        if (!string.IsNullOrEmpty(_config.CorrelationId))
+            runId = await _runs.FindByCorrelationIdAsync(_config.CorrelationId, stoppingToken);
+
+        if (runId == 0)
+            runId = await _runs.CreateRunAsync(_config, stoppingToken);
+
+        if (_dbLogProvider is not null)
+            _dbLogProvider.RunId = runId;
+
         var resumeInfo = await _checkpoints.TryResumeAsync(model, device, stoppingToken,
             checkpointId: _config.ResumeCheckpointId);
         // Always rebuild optimizer — load_state_dict corrupts internal state on failure
@@ -78,18 +88,11 @@ public class Worker : BackgroundService
         {
             startEpoch = resumeInfo.Value.epoch + 1;
             bestLoss = resumeInfo.Value.bestLoss;
-            runId = resumeInfo.Value.runId;
-            _logger.LogInformation("Resumed from epoch {Epoch}, best loss={Loss:F4}, run={RunId}",
-                resumeInfo.Value.epoch, bestLoss, runId);
+            _logger.LogInformation("Resumed from epoch {Epoch}, best loss={Loss:F4}",
+                resumeInfo.Value.epoch, bestLoss);
         }
 
         startEpoch = Math.Max(startEpoch, _config.StartEpoch);
-
-        if (runId == 0)
-            runId = await _runs.CreateRunAsync(_config, stoppingToken);
-
-        if (_dbLogProvider is not null)
-            _dbLogProvider.RunId = runId;
 
         _logger.LogInformation("Run {RunId} started — bs={BatchSize} lr={LR} epochs={Epochs} dataset={Dataset} resumeCp={CpId}",
             runId, _config.BatchSize, _config.LearningRate, _config.Epochs, _config.Dataset ?? "all", _config.ResumeCheckpointId?.ToString() ?? "none");
