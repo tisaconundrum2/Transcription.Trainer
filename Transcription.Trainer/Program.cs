@@ -47,16 +47,10 @@ var app = builder.Build();
 if (mode != "web")
 {
     var config = app.Services.GetRequiredService<GrassmannConfig>();
-    if (!string.IsNullOrEmpty(config.CorrelationId))
+    if (!string.IsNullOrEmpty(config.CorrelationId) && Guid.TryParse(config.CorrelationId, out var runGuid))
     {
-        using var scope = app.Services.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<MelShardsContext>();
-        var run = db.TrainingRuns.FirstOrDefault(r => r.CorrelationId == config.CorrelationId);
-        if (run is not null)
-        {
-            var provider = app.Services.GetRequiredService<Transcription.Trainer.Logging.TrainingDbLoggerProvider>();
-            provider.RunId = run.Id;
-        }
+        var provider = app.Services.GetRequiredService<Transcription.Trainer.Logging.TrainingDbLoggerProvider>();
+        provider.RunId = runGuid;
     }
 }
 

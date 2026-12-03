@@ -3,7 +3,7 @@ namespace Transcription.Trainer.Data;
 public partial class Checkpoint
 {
     public int Id { get; set; }
-    public int TrainingRunId { get; set; }
+    public Guid TrainingRunId { get; set; }
     public int Epoch { get; set; }
     public double TrainLoss { get; set; }
     public double LearningRate { get; set; }

@@ -65,16 +65,15 @@ public class Worker : BackgroundService
 
         int startEpoch = 1;
         double bestLoss = double.MaxValue;
-        int runId = 0;
+        Guid runId = Guid.Empty;
         byte[]? cachedModelBytes = null;
         byte[]? cachedOptimizerBytes = null;
         int cachedEpoch = 0;
 
-        // If a correlation ID was provided, find the pre-created run and set up logging immediately
-        if (!string.IsNullOrEmpty(_config.CorrelationId))
-            runId = await _runs.FindByCorrelationIdAsync(_config.CorrelationId, stoppingToken);
+        if (!string.IsNullOrEmpty(_config.CorrelationId) && Guid.TryParse(_config.CorrelationId, out var corrGuid))
+            runId = corrGuid;
 
-        if (runId == 0)
+        if (runId == Guid.Empty)
             runId = await _runs.CreateRunAsync(_config, stoppingToken);
 
         if (_dbLogProvider is not null)

@@ -40,7 +40,7 @@ public class HomeController : Controller
     }
 
     [HttpGet("/api/training/checkpoints/{runId}")]
-    public async Task<IActionResult> GetCheckpoints(int runId)
+    public async Task<IActionResult> GetCheckpoints(Guid runId)
     {
         var checkpoints = await _db.Checkpoints
             .Where(c => c.TrainingRunId == runId)
@@ -62,7 +62,7 @@ public class HomeController : Controller
     }
 
     [HttpGet("/api/training/batch-losses/{runId}")]
-    public async Task<IActionResult> GetBatchLosses(int runId, [FromQuery] long? afterId = null)
+    public async Task<IActionResult> GetBatchLosses(Guid runId, [FromQuery] long? afterId = null)
     {
         var query = _db.BatchLosses
             .Where(b => b.TrainingRunId == runId);
@@ -92,7 +92,6 @@ public class HomeController : Controller
                 r.BestLoss,
                 r.StartedAt,
                 r.CompletedAt,
-                r.CorrelationId,
                 Checkpoints = r.Checkpoints.Count,
             })
             .ToListAsync();
@@ -168,13 +167,10 @@ public class HomeController : Controller
             if (checkpoint is null)
                 return NotFound(new { error = $"Checkpoint {request.CheckpointId} not found" });
 
-            // Pre-create the training run with a correlation ID so the worker can find it immediately
-            var correlationId = Guid.NewGuid().ToString("N");
             var run = new TrainingRun
             {
                 RunName = $"branch-cp{request.CheckpointId}-{DateTime.UtcNow:yyyyMMdd-HHmmss}",
                 Status = "pending",
-                CorrelationId = correlationId,
             };
             _db.TrainingRuns.Add(run);
             await _db.SaveChangesAsync();
@@ -203,7 +199,7 @@ public class HomeController : Controller
                     Memory = baseContainer.Resources.Memory,
                 };
 
-            container.Env.Add(new ContainerAppEnvironmentVariable { Name = "Training__CorrelationId", Value = correlationId });
+            container.Env.Add(new ContainerAppEnvironmentVariable { Name = "Training__CorrelationId", Value = run.Id.ToString() });
             container.Env.Add(new ContainerAppEnvironmentVariable { Name = "Training__ResumeCheckpointId", Value = request.CheckpointId.ToString() });
             container.Env.Add(new ContainerAppEnvironmentVariable { Name = "Training__StartEpoch", Value = (checkpoint.Epoch + 1).ToString() });
             if (request.BatchSize > 0)
@@ -268,7 +264,7 @@ public class HomeController : Controller
             var executions = new List<object>();
             await foreach (var exec in job.GetContainerAppJobExecutions())
             {
-                var corrId = exec.Data.Template?.Containers?.FirstOrDefault()?.Env
+                var runIdStr = exec.Data.Template?.Containers?.FirstOrDefault()?.Env
                     ?.FirstOrDefault(e => e.Name == "Training__CorrelationId")?.Value;
                 executions.Add(new
                 {
@@ -276,7 +272,7 @@ public class HomeController : Controller
                     status = exec.Data.Status?.ToString(),
                     startTime = exec.Data.StartOn,
                     endTime = exec.Data.EndOn,
-                    correlationId = corrId,
+                    runId = runIdStr,
                 });
                 if (executions.Count >= 10) break;
             }
@@ -334,7 +330,7 @@ public class HomeController : Controller
     }
 
     [HttpGet("/api/training/logs/stream")]
-    public async Task GetLogStream([FromQuery] int? runId = null)
+    public async Task GetLogStream([FromQuery] Guid? runId = null)
     {
         Response.ContentType = "text/event-stream";
 
@@ -347,7 +343,7 @@ public class HomeController : Controller
                 var initDb = initScope.ServiceProvider.GetRequiredService<MelShardsContext>();
                 runId = await initDb.TrainingRuns
                     .OrderByDescending(r => r.StartedAt)
-                    .Select(r => (int?)r.Id)
+                    .Select(r => (Guid?)r.Id)
                     .FirstOrDefaultAsync(HttpContext.RequestAborted);
             }
 

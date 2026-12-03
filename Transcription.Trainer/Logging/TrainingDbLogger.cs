@@ -18,7 +18,7 @@ public sealed class TrainingDbLogger : ILogger
 
     public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
-    public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Information && _provider.RunId > 0;
+    public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Information && _provider.RunId != Guid.Empty;
 
     public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
     {
@@ -47,7 +47,7 @@ public sealed class TrainingDbLoggerProvider : ILoggerProvider
     private readonly CancellationTokenSource _cts = new();
 
     // Set by Worker once the run is created/resumed
-    public int RunId { get; set; }
+    public Guid RunId { get; set; }
 
     public TrainingDbLoggerProvider(IServiceScopeFactory scopeFactory)
     {

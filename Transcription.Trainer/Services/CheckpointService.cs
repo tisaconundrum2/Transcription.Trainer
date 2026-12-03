@@ -19,7 +19,7 @@ public class CheckpointService
 
     public async Task SaveAsync(
         GrassmannTranscriptionModel model, optim.Optimizer optimizer,
-        int runId, int epoch, double loss, double lr,
+        Guid runId, int epoch, double loss, double lr,
         int batches, int samples, bool isBest, CancellationToken ct)
     {
         var modelData = SaveModelToBytes(model);
@@ -63,9 +63,9 @@ public class CheckpointService
         }
     }
 
-    public async Task<(int runId, int epoch, double bestLoss)?> TryResumeAsync(
+    public async Task<(Guid runId, int epoch, double bestLoss)?> TryResumeAsync(
         GrassmannTranscriptionModel model,
-        Device device, CancellationToken ct, int? specificRunId = null, int? checkpointId = null)
+        Device device, CancellationToken ct, Guid? specificRunId = null, int? checkpointId = null)
     {
         await using var scope = _scopeFactory.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<MelShardsContext>();

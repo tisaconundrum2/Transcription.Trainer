@@ -263,7 +263,7 @@
 @section Scripts {
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
     <script>
-        const runId = @(ViewBag.RunId ?? 0);
+        const runId = '@(ViewBag.RunId ?? "")';
         let batchLossChart, lrChart, poolChart;
         let lastBatchLossId = 0;
         const batchLossData = [];
@@ -504,14 +504,13 @@
                         ? `<button class="btn btn-sm btn-outline-danger" onclick="stopJob('${name}')">Stop</button>`
                         : '';
                     let logsBtn = '';
-                    const corrId = e.correlationId;
-                    if (corrId) {
-                        const match = runs.find(r => r.correlationId === corrId);
+                    if (e.runId) {
+                        const match = runs.find(r => r.id === e.runId);
                         if (match)
-                            logsBtn = `<button class="btn btn-sm btn-outline-info" onclick="switchRun(${match.id})">Logs</button>`;
+                            logsBtn = `<button class="btn btn-sm btn-outline-info" onclick="switchRun('${match.id}')">Logs</button>`;
                     }
                     if (!logsBtn && runs.length > 0)
-                        logsBtn = `<button class="btn btn-sm btn-outline-info" onclick="switchRun(${runs[0].id})">Logs</button>`;
+                        logsBtn = `<button class="btn btn-sm btn-outline-info" onclick="switchRun('${runs[0].id}')">Logs</button>`;
                     return `<tr><td>${name}</td><td>${s}</td><td>${started}</td><td>${logsBtn}</td><td>${stopBtn}</td></tr>`;
                 }).join('');
             } catch { }

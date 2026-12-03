@@ -54,8 +54,8 @@ namespace Transcription.Trainer.Migrations
                         .HasColumnName("timestamp")
                         .HasDefaultValueSql("now()");
 
-                    b.Property<int>("TrainingRunId")
-                        .HasColumnType("integer")
+                    b.Property<Guid>("TrainingRunId")
+                        .HasColumnType("uuid")
                         .HasColumnName("training_run_id");
 
                     b.HasKey("Id");
@@ -118,8 +118,8 @@ namespace Transcription.Trainer.Migrations
                         .HasColumnType("double precision")
                         .HasColumnName("train_loss");
 
-                    b.Property<int>("TrainingRunId")
-                        .HasColumnType("integer")
+                    b.Property<Guid>("TrainingRunId")
+                        .HasColumnType("uuid")
                         .HasColumnName("training_run_id");
 
                     b.HasKey("Id")
@@ -252,8 +252,8 @@ namespace Transcription.Trainer.Migrations
                         .HasColumnName("timestamp")
                         .HasDefaultValueSql("now()");
 
-                    b.Property<int>("TrainingRunId")
-                        .HasColumnType("integer")
+                    b.Property<Guid>("TrainingRunId")
+                        .HasColumnType("uuid")
                         .HasColumnName("training_run_id");
 
                     b.HasKey("Id")
@@ -266,12 +266,10 @@ namespace Transcription.Trainer.Migrations
 
             modelBuilder.Entity("Transcription.Trainer.Data.TrainingRun", b =>
                 {
-                    b.Property<int>("Id")
+                    b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
-                        .HasColumnType("integer")
+                        .HasColumnType("uuid")
                         .HasColumnName("id");
-
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
                     b.Property<double?>("BestLoss")
                         .HasColumnType("double precision")
@@ -284,10 +282,6 @@ namespace Transcription.Trainer.Migrations
                     b.Property<string>("Config")
                         .HasColumnType("jsonb")
                         .HasColumnName("config");
-
-                    b.Property<string>("CorrelationId")
-                        .HasColumnType("text")
-                        .HasColumnName("correlation_id");
 
                     b.Property<int?>("CurrentBatch")
                         .HasColumnType("integer")
@@ -334,10 +328,6 @@ namespace Transcription.Trainer.Migrations
 
                     b.HasKey("Id")
                         .HasName("training_runs_pkey");
-
-                    b.HasIndex(new[] { "CorrelationId" }, "idx_training_runs_correlation")
-                        .IsUnique()
-                        .HasFilter("correlation_id IS NOT NULL");
 
                     b.ToTable("training_runs", (string)null);
                 });

@@ -14,21 +14,14 @@ public class TrainingRunService
         _scopeFactory = scopeFactory;
     }
 
-    public async Task<int> FindByCorrelationIdAsync(string correlationId, CancellationToken ct)
-    {
-        await using var scope = _scopeFactory.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<MelShardsContext>();
-        var run = await db.TrainingRuns.FirstOrDefaultAsync(r => r.CorrelationId == correlationId, ct);
-        return run?.Id ?? 0;
-    }
-
-    public async Task<int> CreateRunAsync(GrassmannConfig config, CancellationToken ct)
+    public async Task<Guid> CreateRunAsync(GrassmannConfig config, CancellationToken ct, Guid? id = null)
     {
         await using var scope = _scopeFactory.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<MelShardsContext>();
 
         var run = new TrainingRun
         {
+            Id = id ?? Guid.NewGuid(),
             RunName = $"ablation-conformer-{DateTime.UtcNow:yyyyMMdd-HHmmss}",
             Status = "running",
             Config = JsonSerializer.Serialize(config),
@@ -38,7 +31,7 @@ public class TrainingRunService
         return run.Id;
     }
 
-    public async Task UpdateStatusAsync(int runId, string status, int epoch, double bestLoss, CancellationToken ct)
+    public async Task UpdateStatusAsync(Guid runId, string status, int epoch, double bestLoss, CancellationToken ct)
     {
         await using var scope = _scopeFactory.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<MelShardsContext>();
@@ -55,7 +48,7 @@ public class TrainingRunService
             ct);
     }
 
-    public async Task UpdateProgressAsync(int runId, int epoch, int batch, int totalBatches, double loss, SystemMetrics? metrics, CancellationToken ct)
+    public async Task UpdateProgressAsync(Guid runId, int epoch, int batch, int totalBatches, double loss, SystemMetrics? metrics, CancellationToken ct)
     {
         await using var scope = _scopeFactory.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<MelShardsContext>();
@@ -73,7 +66,7 @@ public class TrainingRunService
             ct);
     }
 
-    public async Task SaveBatchLossAsync(int runId, int epoch, int batch, double loss, double lr, CancellationToken ct)
+    public async Task SaveBatchLossAsync(Guid runId, int epoch, int batch, double loss, double lr, CancellationToken ct)
     {
         await using var scope = _scopeFactory.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<MelShardsContext>();

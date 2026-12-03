@@ -94,8 +94,6 @@ public partial class MelShardsContext : DbContext
             entity.Property(e => e.MetricsJson).HasColumnName("metrics_json");
             entity.Property(e => e.BestLoss).HasColumnName("best_loss");
             entity.Property(e => e.Status).HasColumnName("status");
-            entity.Property(e => e.CorrelationId).HasColumnName("correlation_id");
-            entity.HasIndex(e => e.CorrelationId, "idx_training_runs_correlation").IsUnique().HasFilter("correlation_id IS NOT NULL");
         });
 
         modelBuilder.Entity<Checkpoint>(entity =>

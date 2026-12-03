@@ -5,7 +5,7 @@ namespace Transcription.Trainer.Data;
 
 public partial class TrainingRun
 {
-    public int Id { get; set; }
+    public Guid Id { get; set; } = Guid.NewGuid();
 
     public string RunName { get; set; } = null!;
 
@@ -32,8 +32,6 @@ public partial class TrainingRun
     public double? BestLoss { get; set; }
 
     public string? Status { get; set; }
-
-    public string? CorrelationId { get; set; }
 
     public ICollection<Checkpoint> Checkpoints { get; set; } = new List<Checkpoint>();
 }
