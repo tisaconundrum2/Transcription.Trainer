@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Transcription.Trainer.Data;
 using Transcription.Trainer.Models;
+using Transcription.Trainer.Onnxify;
 
 namespace Transcription.Trainer.Controllers;
 
@@ -402,6 +403,129 @@ public class HomeController : Controller
             .FirstOrDefaultAsync();
 
         return Json(run);
+    }
+
+    public IActionResult Validate([FromQuery] int? checkpointId = null)
+    {
+        ViewBag.CheckpointId = checkpointId;
+        return View();
+    }
+
+    [HttpGet("/api/checkpoint/{id}/onnx")]
+    public async Task<IActionResult> GetCheckpointOnnx(int id)
+    {
+        var checkpoint = await _db.Checkpoints
+            .Include(c => c.TrainingRun)
+            .FirstOrDefaultAsync(c => c.Id == id);
+        if (checkpoint is null)
+            return NotFound(new { error = $"Checkpoint {id} not found" });
+
+        // If we have cached ONNX data, serve it
+        if (checkpoint.OnnxData is { Length: > 0 })
+            return File(checkpoint.OnnxData, "application/octet-stream", $"checkpoint-{id}.onnx");
+
+        // Export on-the-fly from model weights
+        try
+        {
+            var config = new GrassmannConfig();
+            var model = new GrassmannTranscriptionModel(config);
+            model.eval();
+
+            using var ms = new MemoryStream(checkpoint.ModelData);
+            model.load(ms);
+
+            var onnxBytes = GrassmannModelExporter.ExportToBytes(model, config);
+
+            // Cache for future requests
+            checkpoint.OnnxData = onnxBytes;
+            await _db.SaveChangesAsync();
+
+            return File(onnxBytes, "application/octet-stream", $"checkpoint-{id}.onnx");
+        }
+        catch (Exception ex)
+        {
+            return StatusCode(500, new { error = $"ONNX export failed: {ex.Message}" });
+        }
+    }
+
+    [HttpPost("/api/checkpoint/{id}/test-inference")]
+    public async Task<IActionResult> TestInference(int id, [FromQuery] string? dataset = null)
+    {
+        var checkpoint = await _db.Checkpoints.FirstOrDefaultAsync(c => c.Id == id);
+        if (checkpoint is null)
+            return NotFound(new { error = $"Checkpoint {id} not found" });
+
+        // Pick a random sample from the requested dataset
+        var query = _db.Samples.Where(s => s.Trainable && s.Transcript != null && s.Frames >= 50 && s.Frames <= 300);
+        if (!string.IsNullOrEmpty(dataset))
+            query = query.Where(s => s.Dataset == dataset);
+
+        var count = await query.CountAsync();
+        if (count == 0)
+            return NotFound(new { error = "No samples found for dataset" });
+
+        var sample = await query.Skip(Random.Shared.Next(count)).FirstOrDefaultAsync();
+        if (sample is null)
+            return NotFound(new { error = "Sample not found" });
+
+        try
+        {
+            var config = new GrassmannConfig();
+            var model = new GrassmannTranscriptionModel(config);
+            model.eval();
+
+            using var ms = new MemoryStream(checkpoint.ModelData);
+            model.load(ms);
+
+            // Convert mel bytes to float tensor
+            var mel = new float[sample.MelData.Length / 4];
+            for (int i = 0; i < mel.Length; i++)
+                mel[i] = BitConverter.ToSingle(sample.MelData, i * 4);
+
+            using var input = TorchSharp.torch.tensor(mel, [1, sample.MelBins, sample.Frames]);
+            TorchSharp.torch.Tensor output;
+            using (TorchSharp.torch.no_grad())
+                output = model.forward(input);
+
+            var prediction = CtcDecode(output);
+            return Json(new
+            {
+                sampleId = sample.Id,
+                dataset = sample.Dataset,
+                frames = sample.Frames,
+                groundTruth = sample.Transcript,
+                prediction,
+            });
+        }
+        catch (Exception ex)
+        {
+            return StatusCode(500, new { error = $"Inference failed: {ex.Message}" });
+        }
+    }
+
+    // Vocab: index 0 = blank (CTC), then space, a-z, apostrophe
+    private static string CtcDecode(TorchSharp.torch.Tensor logProbs)
+    {
+        const string vocab = "\0 abcdefghijklmnopqrstuvwxyz'";
+        var data = logProbs.data<float>().ToArray();
+        var numFrames = (int)logProbs.shape[0];
+        var vocabSize = (int)logProbs.shape[2];
+        var chars = new List<char>();
+        int prev = -1;
+        for (int t = 0; t < numFrames; t++)
+        {
+            int maxIdx = 0;
+            float maxVal = float.NegativeInfinity;
+            for (int v = 0; v < vocabSize; v++)
+            {
+                float val = data[t * vocabSize + v];
+                if (val > maxVal) { maxVal = val; maxIdx = v; }
+            }
+            if (maxIdx != 0 && maxIdx != prev)
+                chars.Add(maxIdx < vocab.Length ? vocab[maxIdx] : '?');
+            prev = maxIdx;
+        }
+        return new string(chars.ToArray());
     }
 
     public IActionResult Privacy() => View();

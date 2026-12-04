@@ -1,0 +1,157 @@
+@{
+    ViewData["Title"] = "Validate";
+    var checkpointId = ViewBag.CheckpointId as int?;
+}
+
+<h2>Validate Checkpoint</h2>
+
+<div class="row mb-3">
+    <div class="col-md-6">
+        <label class="form-label fw-bold">Checkpoint</label>
+        <select id="checkpointSelect" class="form-select">
+            <option value="">Loading checkpoints…</option>
+        </select>
+    </div>
+    <div class="col-md-3 d-flex align-items-end">
+        <button id="downloadBtn" class="btn btn-outline-secondary w-100" disabled>
+            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-download me-1" viewBox="0 0 16 16">
+                <path d="M.5 9.9a.5.5 0 0 1 .5.5v2.5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-2.5a.5.5 0 0 1 1 0v2.5a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2v-2.5a.5.5 0 0 1 .5-.5"/>
+                <path d="M7.646 11.854a.5.5 0 0 0 .708 0l3-3a.5.5 0 0 0-.708-.708L8.5 10.293V1.5a.5.5 0 0 0-1 0v8.793L5.354 8.146a.5.5 0 1 0-.708.708z"/>
+            </svg>
+            Download ONNX
+        </button>
+    </div>
+</div>
+
+<div id="downloadStatus" class="mb-3" style="display:none">
+    <div class="progress">
+        <div id="downloadProgress" class="progress-bar progress-bar-striped progress-bar-animated" style="width:100%">Exporting ONNX…</div>
+    </div>
+</div>
+
+<div id="downloadError" class="alert alert-danger mb-3" style="display:none"></div>
+<div id="downloadSuccess" class="alert alert-success mb-3" style="display:none"></div>
+
+<hr />
+
+<h4>All Checkpoints</h4>
+<div class="table-responsive">
+    <table class="table table-sm table-striped" id="checkpointTable">
+        <thead>
+            <tr>
+                <th>ID</th>
+                <th>Run</th>
+                <th>Epoch</th>
+                <th>Train Loss</th>
+                <th>Best</th>
+                <th>Created</th>
+                <th>Actions</th>
+            </tr>
+        </thead>
+        <tbody></tbody>
+    </table>
+</div>
+
+@section Scripts {
+<script>
+    const preselectedId = @(checkpointId.HasValue ? checkpointId.Value.ToString() : "null");
+
+    document.addEventListener('DOMContentLoaded', loadCheckpoints);
+
+    async function loadCheckpoints() {
+        const select = document.getElementById('checkpointSelect');
+        const tbody = document.querySelector('#checkpointTable tbody');
+
+        try {
+            const runs = await (await fetch('/api/training/runs')).json();
+            let allCheckpoints = [];
+
+            for (const run of runs) {
+                const cps = await (await fetch(`/api/training/checkpoints/${run.id}`)).json();
+                for (const cp of cps) {
+                    cp.runName = run.runName || run.id.substring(0, 8);
+                    allCheckpoints.push(cp);
+                }
+            }
+
+            allCheckpoints.sort((a, b) => b.id - a.id);
+
+            select.innerHTML = '<option value="">— Select checkpoint —</option>';
+            for (const cp of allCheckpoints) {
+                const opt = document.createElement('option');
+                opt.value = cp.id;
+                opt.textContent = `#${cp.id} — ${cp.runName} epoch ${cp.epoch} — loss ${cp.trainLoss.toFixed(4)}${cp.isBest ? ' ★' : ''}`;
+                select.appendChild(opt);
+            }
+
+            if (preselectedId) select.value = preselectedId;
+
+            tbody.innerHTML = allCheckpoints.map(cp => `<tr>
+                <td>${cp.id}</td>
+                <td>${cp.runName}</td>
+                <td>${cp.epoch}</td>
+                <td>${cp.trainLoss.toFixed(4)}</td>
+                <td>${cp.isBest ? '★' : ''}</td>
+                <td>${new Date(cp.createdAt).toLocaleString()}</td>
+                <td>
+                    <a class="btn btn-sm btn-outline-secondary" href="/api/checkpoint/${cp.id}/onnx" title="Download ONNX">
+                        <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="currentColor" viewBox="0 0 16 16">
+                            <path d="M.5 9.9a.5.5 0 0 1 .5.5v2.5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-2.5a.5.5 0 0 1 1 0v2.5a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2v-2.5a.5.5 0 0 1 .5-.5"/>
+                            <path d="M7.646 11.854a.5.5 0 0 0 .708 0l3-3a.5.5 0 0 0-.708-.708L8.5 10.293V1.5a.5.5 0 0 0-1 0v8.793L5.354 8.146a.5.5 0 1 0-.708.708z"/>
+                        </svg>
+                    </a>
+                </td>
+            </tr>`).join('');
+
+            document.getElementById('downloadBtn').disabled = false;
+        } catch (e) {
+            select.innerHTML = '<option value="">Failed to load checkpoints</option>';
+            console.error(e);
+        }
+    }
+
+    document.getElementById('checkpointSelect').addEventListener('change', function() {
+        document.getElementById('downloadBtn').disabled = !this.value;
+    });
+
+    document.getElementById('downloadBtn').addEventListener('click', async function() {
+        const cpId = document.getElementById('checkpointSelect').value;
+        if (!cpId) return;
+
+        const statusDiv = document.getElementById('downloadStatus');
+        const errorDiv = document.getElementById('downloadError');
+        const successDiv = document.getElementById('downloadSuccess');
+
+        statusDiv.style.display = '';
+        errorDiv.style.display = 'none';
+        successDiv.style.display = 'none';
+        this.disabled = true;
+
+        try {
+            const resp = await fetch(`/api/checkpoint/${cpId}/onnx`);
+            if (!resp.ok) {
+                const err = await resp.json().catch(() => ({ error: resp.statusText }));
+                throw new Error(err.error || resp.statusText);
+            }
+
+            const blob = await resp.blob();
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `checkpoint-${cpId}.onnx`;
+            a.click();
+            URL.revokeObjectURL(url);
+
+            const sizeMB = (blob.size / 1024 / 1024).toFixed(1);
+            successDiv.textContent = `Downloaded checkpoint-${cpId}.onnx (${sizeMB} MB)`;
+            successDiv.style.display = '';
+        } catch (e) {
+            errorDiv.textContent = e.message;
+            errorDiv.style.display = '';
+        } finally {
+            statusDiv.style.display = 'none';
+            this.disabled = false;
+        }
+    });
+</script>
+}
