@@ -83,7 +83,7 @@ jobs:
           RUNNING=$(az containerapp job execution list \
             -n trainer-worker -g fetchit-speech-to-text \
             --subscription ${{ secrets.AZURE_SUBSCRIPTION_ID }} \
-            --query "[?properties.status=='Running'].name" -o tsv 2>/dev/null)
+            --query "[?properties.status=='Running'].name" -o tsv 2>/dev/null || true)
           if [ -n "$RUNNING" ]; then
             echo "Worker job is running ($RUNNING) — skipping image update to avoid disruption"
           else
@@ -107,6 +107,7 @@ jobs:
             --cpu 2.0 \
             --memory 4.0Gi \
             --replica-timeout 86400 \
+            --replica-retry-limit 0 \
             --env-vars \
               "DOTNET_ENVIRONMENT=Production" \
               "ConnectionStrings__DefaultConnection=${{ secrets.DB_CONNECTION_STRING }}" \
