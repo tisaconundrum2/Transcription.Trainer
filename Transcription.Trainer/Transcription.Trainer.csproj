@@ -17,6 +17,7 @@
     <PackageReference Include="TorchSharp" Version="0.107.0" />
     <PackageReference Include="TorchSharp-cuda-windows" Version="0.107.0" Condition="'$(ContainerRuntime)' != 'linux'" />
     <PackageReference Include="TorchSharp-cuda-linux" Version="0.107.0" Condition="'$(ContainerRuntime)' == 'linux'" />
+    <PackageReference Include="Onnxify.TorchSharp" Version="0.3.11" />
   </ItemGroup>
 
 </Project>
