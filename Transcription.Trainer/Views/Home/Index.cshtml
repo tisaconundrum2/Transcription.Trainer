@@ -373,6 +373,9 @@
             });
         }
 
+        const inferCache = {};
+        let lastCpCount = 0;
+
         async function refresh() {
             const selectedRun = document.getElementById('logRunSelect')?.value || runId;
             if (!selectedRun) return;
@@ -394,22 +397,39 @@
                 lrChart.update();
             }
 
-            // Checkpoints table
+            // Checkpoints table — only rebuild when count changes (new checkpoint added)
             const cpRes = await fetch(`/api/training/checkpoints/${selectedRun}`);
             const cpData = await cpRes.json();
-            if (cpData.length) {
-                const tbody = document.querySelector('#checkpointTable tbody');
-                tbody.innerHTML = cpData.map(d => `<tr class="${d.isBest ? 'table-success' : ''}">
-                    <td>${d.epoch}</td>
-                    <td>${d.trainLoss.toFixed(4)}</td>
-                    <td>${d.learningRate.toExponential(2)}</td>
-                    <td>${d.batchesTrained}</td>
-                    <td>${d.samplesTrained}</td>
-                    <td>${d.isBest ? '★' : ''}</td>
-                    <td>${new Date(d.createdAt).toLocaleTimeString()}</td>
-                    <td><button class="btn btn-sm btn-outline-primary" onclick="openBranch(${d.id}, ${d.epoch}, ${d.trainLoss.toFixed(4)}, ${d.learningRate})">Branch</button></td>
-                </tr>`).reverse().join('');
+            if (cpData.length && cpData.length !== lastCpCount) {
+                lastCpCount = cpData.length;
+                rebuildCheckpointTable(cpData);
             }
+        }
+
+        function rebuildCheckpointTable(cpData) {
+            const tbody = document.querySelector('#checkpointTable tbody');
+            tbody.innerHTML = cpData.map(d => `<tr class="${d.isBest ? 'table-success' : ''}">
+                <td>${d.epoch}</td>
+                <td>${d.trainLoss.toFixed(4)}</td>
+                <td>${d.learningRate.toExponential(2)}</td>
+                <td>${d.batchesTrained}</td>
+                <td>${d.samplesTrained}</td>
+                <td>${d.isBest ? '★' : ''}</td>
+                <td>${new Date(d.createdAt).toLocaleTimeString()}</td>
+                <td>
+                    <button class="btn btn-sm btn-outline-primary" onclick="openBranch(${d.id}, ${d.epoch}, ${d.trainLoss.toFixed(4)}, ${d.learningRate})">Branch</button>
+                    <button class="btn btn-sm btn-outline-warning" onclick="testInference(${d.id}, this)">Test 🔬</button>
+                    <a class="btn btn-sm btn-outline-success" href="/Home/Validate?checkpointId=${d.id}">Validate</a>
+                    <a class="btn btn-sm btn-outline-secondary" href="/api/checkpoint/${d.id}/onnx" title="Download ONNX">ONNX ⬇</a>
+                </td>
+            </tr>
+            <tr id="infer-row-${d.id}" style="display:${inferCache[d.id] ? '' : 'none'}">
+                <td colspan="8" class="p-0">
+                    <div class="card border-0 rounded-0">
+                        <div class="card-body py-2 px-3 bg-light" id="infer-body-${d.id}">${inferCache[d.id] || ''}</div>
+                    </div>
+                </td>
+            </tr>`).reverse().join('');
         }
 
         async function stopJob(name) {
@@ -426,6 +446,70 @@
                 refreshJobStatus();
             } catch (e) {
                 document.getElementById('jobLog').innerHTML = `<div class="text-danger">✗ ${e.message}</div>`;
+            }
+        }
+
+        async function testInference(cpId, btn) {
+            const row = document.getElementById(`infer-row-${cpId}`);
+            const body = document.getElementById(`infer-body-${cpId}`);
+
+            // Toggle: if already visible with results, just hide
+            if (row.style.display !== 'none' && !body.innerHTML.includes('spinner-border')) {
+                row.style.display = 'none';
+                delete inferCache[cpId];
+                return;
+            }
+
+            row.style.display = '';
+            body.innerHTML = `<div class="d-flex align-items-center gap-2 text-muted">
+                <div class="spinner-border spinner-border-sm"></div>
+                Loading model & running inference…
+            </div>`;
+            btn.disabled = true;
+
+            try {
+                const res = await fetch(`/api/checkpoint/${cpId}/test-inference?dataset=librispeech`, { method: 'POST' });
+                if (!res.ok) {
+                    const err = await res.json().catch(() => ({ error: res.statusText }));
+                    body.innerHTML = `<div class="text-danger">✗ ${err.error}</div>`;
+                    return;
+                }
+                const d = await res.json();
+                body.innerHTML = `
+                    <table class="table table-sm mb-0" style="font-size:0.85rem">
+                        <tr><td class="fw-bold text-muted" style="width:120px">Sample</td><td><code>${d.sampleId}</code> <span class="text-muted">(${d.dataset}, ${d.frames} frames)</span></td></tr>
+                        <tr><td class="fw-bold text-success">Ground Truth</td><td>"${d.groundTruth}"</td></tr>
+                        <tr><td class="fw-bold text-primary">Prediction</td><td>"${d.prediction}"</td></tr>
+                    </table>
+                    <button class="btn btn-sm btn-outline-warning mt-1" onclick="testInferenceAgain(${cpId})">Try another sample</button>`;
+                inferCache[cpId] = body.innerHTML;
+            } catch (e) {
+                body.innerHTML = `<div class="text-danger">✗ ${e.message}</div>`;
+            } finally {
+                btn.disabled = false;
+            }
+        }
+
+        async function testInferenceAgain(cpId) {
+            const body = document.getElementById(`infer-body-${cpId}`);
+            body.innerHTML = `<div class="d-flex align-items-center gap-2 text-muted">
+                <div class="spinner-border spinner-border-sm"></div>
+                Running inference on new sample…
+            </div>`;
+            try {
+                const res = await fetch(`/api/checkpoint/${cpId}/test-inference?dataset=librispeech`, { method: 'POST' });
+                const d = await res.json();
+                if (!res.ok) { body.innerHTML = `<div class="text-danger">✗ ${d.error}</div>`; return; }
+                body.innerHTML = `
+                    <table class="table table-sm mb-0" style="font-size:0.85rem">
+                        <tr><td class="fw-bold text-muted" style="width:120px">Sample</td><td><code>${d.sampleId}</code> <span class="text-muted">(${d.dataset}, ${d.frames} frames)</span></td></tr>
+                        <tr><td class="fw-bold text-success">Ground Truth</td><td>"${d.groundTruth}"</td></tr>
+                        <tr><td class="fw-bold text-primary">Prediction</td><td>"${d.prediction}"</td></tr>
+                    </table>
+                    <button class="btn btn-sm btn-outline-warning mt-1" onclick="testInferenceAgain(${cpId})">Try another sample</button>`;
+                inferCache[cpId] = body.innerHTML;
+            } catch (e) {
+                body.innerHTML = `<div class="text-danger">✗ ${e.message}</div>`;
             }
         }
 
