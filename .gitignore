@@ -62,3 +62,4 @@ appsettings.Production.json
 
 # ignore the weird occasional nul file that shows up in the repo
 nul
+Transcription.Onnxify/
