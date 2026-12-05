@@ -22,7 +22,8 @@ public class OnnxCheckpointIntegrationTests : IDisposable
     private const string ConnStr =
         "Host=fetchit-mel-db.postgres.database.azure.com;Database=melshards;Username=meladmin;Password=XENyUHj2MdeESbqS3ru1gwJk;SSL Mode=Require;Trust Server Certificate=true;Options=-c default_transaction_read_only=off";
 
-    private const string Vocab = "\0 abcdefghijklmnopqrstuvwxyz'";
+    // Vocab: index 0 = blank (CTC), 1-26 = a-z, 27 = space, 28 = apostrophe
+    private const string Vocab = "\0abcdefghijklmnopqrstuvwxyz '";
     private const int BestCheckpointId = 401;
 
     public OnnxCheckpointIntegrationTests(ITestOutputHelper output)

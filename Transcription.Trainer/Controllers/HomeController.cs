@@ -505,10 +505,10 @@ public class HomeController : Controller
         }
     }
 
-    // Vocab: index 0 = blank (CTC), then space, a-z, apostrophe
+    // Vocab: index 0 = blank (CTC), 1-26 = a-z, 27 = space, 28 = apostrophe
     private static string CtcDecode(TorchSharp.torch.Tensor logProbs)
     {
-        const string vocab = "\0 abcdefghijklmnopqrstuvwxyz'";
+        const string vocab = "\0abcdefghijklmnopqrstuvwxyz '";
         var data = logProbs.data<float>().ToArray();
         var numFrames = (int)logProbs.shape[0];
         var vocabSize = (int)logProbs.shape[2];

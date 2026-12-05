@@ -185,8 +185,8 @@ public class OnnxExportTests : IDisposable
         return model;
     }
 
-    // Vocab: index 0 = blank (CTC), then space, a-z, apostrophe
-    private const string Vocab = "\0 abcdefghijklmnopqrstuvwxyz'";
+    // Vocab: index 0 = blank (CTC), 1-26 = a-z, 27 = space, 28 = apostrophe
+    private const string Vocab = "\0abcdefghijklmnopqrstuvwxyz '";
 
     private static string CtcDecode(float[] logits, int numFrames, int vocabSize)
     {
