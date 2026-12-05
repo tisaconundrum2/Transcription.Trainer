@@ -36,6 +36,7 @@ public class GrassmannConfig
     public int? ResumeCheckpointId { get; set; }
     public int StartEpoch { get; set; } = 1;
     public string? CorrelationId { get; set; }
+    public bool FreshStart { get; set; }
 
     // Data filtering — comma-separated list of dataset names (empty = all)
     public string? Dataset { get; set; }

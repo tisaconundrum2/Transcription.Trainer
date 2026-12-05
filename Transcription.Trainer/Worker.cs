@@ -79,8 +79,12 @@ public class Worker : BackgroundService
         if (_dbLogProvider is not null)
             _dbLogProvider.RunId = runId;
 
-        var resumeInfo = await _checkpoints.TryResumeAsync(model, device, stoppingToken,
-            checkpointId: _config.ResumeCheckpointId);
+        (Guid runId, int epoch, double bestLoss)? resumeInfo = null;
+        if (!_config.FreshStart)
+        {
+            resumeInfo = await _checkpoints.TryResumeAsync(model, device, stoppingToken,
+                checkpointId: _config.ResumeCheckpointId);
+        }
         // Always rebuild optimizer — load_state_dict corrupts internal state on failure
         optimizer = optim.AdamW(model.parameters(), _config.LearningRate, weight_decay: _config.WeightDecay);
         if (resumeInfo is not null && !_config.ResumeCheckpointId.HasValue)

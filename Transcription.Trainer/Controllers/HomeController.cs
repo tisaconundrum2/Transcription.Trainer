@@ -122,22 +122,20 @@ public class HomeController : Controller
                 }
             }
 
-            // Build execution template with config overrides as env vars
-            var template = new ContainerAppJobExecutionTemplate();
-            if (request is not null && (request.BatchSize > 0 || request.LearningRate > 0 || request.Epochs > 0))
+            // Build execution template — always override to set FreshStart
+            var jobData = (await job.GetAsync()).Value.Data;
+            var baseContainer = jobData.Template.Containers[0];
+            var container = new JobExecutionContainer { Name = "trainer-worker", Image = baseContainer.Image };
+            foreach (var env in baseContainer.Env)
+                container.Env.Add(new ContainerAppEnvironmentVariable { Name = env.Name, Value = env.Value });
+            if (baseContainer.Resources is not null)
+                container.Resources = new AppContainerResources
+                {
+                    Cpu = baseContainer.Resources.Cpu,
+                    Memory = baseContainer.Resources.Memory,
+                };
+            if (request is not null)
             {
-                // Must include image when overriding containers
-                var jobData = (await job.GetAsync()).Value.Data;
-                var baseContainer = jobData.Template.Containers[0];
-                var container = new JobExecutionContainer { Name = "trainer-worker", Image = baseContainer.Image };
-                foreach (var env in baseContainer.Env)
-                    container.Env.Add(new ContainerAppEnvironmentVariable { Name = env.Name, Value = env.Value });
-                if (baseContainer.Resources is not null)
-                    container.Resources = new AppContainerResources
-                    {
-                        Cpu = baseContainer.Resources.Cpu,
-                        Memory = baseContainer.Resources.Memory,
-                    };
                 if (request.BatchSize > 0)
                     container.Env.Add(new ContainerAppEnvironmentVariable { Name = "Training__BatchSize", Value = request.BatchSize.ToString() });
                 if (request.LearningRate > 0)
@@ -146,8 +144,10 @@ public class HomeController : Controller
                     container.Env.Add(new ContainerAppEnvironmentVariable { Name = "Training__Epochs", Value = request.Epochs.ToString() });
                 if (!string.IsNullOrWhiteSpace(request.Dataset))
                     container.Env.Add(new ContainerAppEnvironmentVariable { Name = "Training__Dataset", Value = request.Dataset });
-                template.Containers.Add(container);
             }
+            container.Env.Add(new ContainerAppEnvironmentVariable { Name = "Training__FreshStart", Value = "true" });
+            var template = new ContainerAppJobExecutionTemplate();
+            template.Containers.Add(container);
 
             var operation = await job.StartAsync(Azure.WaitUntil.Started, template);
             var stoppedMsg = stopped.Count > 0 ? $" (stopped {string.Join(", ", stopped)})" : "";
