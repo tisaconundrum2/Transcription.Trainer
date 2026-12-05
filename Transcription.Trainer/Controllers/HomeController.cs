@@ -144,6 +144,8 @@ public class HomeController : Controller
                     container.Env.Add(new ContainerAppEnvironmentVariable { Name = "Training__LearningRate", Value = request.LearningRate.ToString() });
                 if (request.Epochs > 0)
                     container.Env.Add(new ContainerAppEnvironmentVariable { Name = "Training__Epochs", Value = request.Epochs.ToString() });
+                if (!string.IsNullOrWhiteSpace(request.Dataset))
+                    container.Env.Add(new ContainerAppEnvironmentVariable { Name = "Training__Dataset", Value = request.Dataset });
                 template.Containers.Add(container);
             }
 
@@ -157,7 +159,7 @@ public class HomeController : Controller
         }
     }
 
-    public record TrainingStartRequest(int BatchSize = 0, float LearningRate = 0, int Epochs = 0);
+    public record TrainingStartRequest(int BatchSize = 0, float LearningRate = 0, int Epochs = 0, string? Dataset = null);
 
     [HttpPost("/api/training/branch")]
     public async Task<IActionResult> BranchFromCheckpoint([FromBody] BranchRequest request)

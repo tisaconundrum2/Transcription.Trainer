@@ -59,6 +59,10 @@
                         <input type="number" class="form-control form-control-sm" id="cfgEpochs" value="50">
                     </div>
                 </div>
+                <div class="mt-2 mb-3">
+                    <label class="form-label small mb-0">Datasets</label>
+                    <div id="startDatasets" class="d-flex flex-wrap gap-2 mt-1"></div>
+                </div>
                 <button class="btn btn-success btn-lg w-100 mb-3" id="btnStart" onclick="startJob()">
                     <span id="btnStartText">▶ Start Training Job</span>
                     <span id="btnStartSpinner" class="spinner-border spinner-border-sm d-none" role="status"></span>
@@ -524,10 +528,12 @@
             spinner.classList.remove('d-none');
 
             try {
+                const checked = [...document.querySelectorAll('#startDatasets input:checked')].map(cb => cb.value);
                 const config = {
                     batchSize: parseInt(document.getElementById('cfgBatchSize').value),
                     learningRate: parseFloat(document.getElementById('cfgLR').value),
                     epochs: parseInt(document.getElementById('cfgEpochs').value),
+                    dataset: checked.join(','),
                 };
                 const res = await fetch('/api/training/start', {
                     method: 'POST',
@@ -801,9 +807,21 @@
             }
         }
 
+        async function loadStartDatasets() {
+            try {
+                const res = await fetch('/api/training/datasets');
+                const datasets = await res.json();
+                document.getElementById('startDatasets').innerHTML = datasets.map(d => `<div class="form-check">
+                    <input class="form-check-input" type="checkbox" value="${d}" id="sd_${d}" checked>
+                    <label class="form-check-label small" for="sd_${d}">${d}</label>
+                </div>`).join('');
+            } catch {}
+        }
+
         initCharts();
         refresh();
         refreshJobStatus();
+        loadStartDatasets();
         populateLogRunSelect().then(() => {
             const sel = document.getElementById('logRunSelect');
             connectLogStream(sel.value || null);
