@@ -119,12 +119,17 @@ public class Worker : BackgroundService
         int consecutiveSkips = 0;
 
         model.train();
-        var lr = GetLearningRate(epoch);
+        var lr = GetLearningRate(epoch, batchCount, stepsPerEpoch);
         foreach (var pg in optimizer.ParamGroups)
             pg.LearningRate = lr;
 
         while (epoch <= _config.Epochs && !stoppingToken.IsCancellationRequested)
         {
+            // Update LR every batch for smooth cosine decay
+            lr = GetLearningRate(epoch, batchCount, stepsPerEpoch);
+            foreach (var pg in optimizer.ParamGroups)
+                pg.LearningRate = lr;
+
             var currentBatch = await _pool.TakeNextBatchAsync(stoppingToken);
             if (currentBatch is null) continue;
 
@@ -239,7 +244,7 @@ public class Worker : BackgroundService
                 batchCount = 0;
                 validBatchCount = 0;
                 consecutiveSkips = 0;
-                lr = GetLearningRate(epoch);
+                lr = GetLearningRate(epoch, batchCount, stepsPerEpoch);
                 foreach (var pg in optimizer.ParamGroups)
                     pg.LearningRate = lr;
                 continue;
@@ -304,10 +309,6 @@ public class Worker : BackgroundService
                 epochLoss = 0;
                 batchCount = 0;
                 validBatchCount = 0;
-
-                lr = GetLearningRate(epoch);
-                foreach (var pg in optimizer.ParamGroups)
-                    pg.LearningRate = lr;
             }
         }
 
@@ -363,12 +364,16 @@ public class Worker : BackgroundService
         return false;
     }
 
-    private double GetLearningRate(int epoch)
+    private double GetLearningRate(int epoch, int batch, int stepsPerEpoch)
     {
-        if (epoch <= _config.WarmupEpochs)
-            return _config.LearningRate * epoch / _config.WarmupEpochs;
+        int warmupSteps = _config.WarmupEpochs * stepsPerEpoch;
+        int totalSteps = _config.Epochs * stepsPerEpoch;
+        int globalStep = (epoch - 1) * stepsPerEpoch + batch;
 
-        double progress = (double)(epoch - _config.WarmupEpochs) / (_config.Epochs - _config.WarmupEpochs);
+        if (globalStep <= warmupSteps)
+            return _config.LearningRate * globalStep / Math.Max(warmupSteps, 1);
+
+        double progress = (double)(globalStep - warmupSteps) / Math.Max(totalSteps - warmupSteps, 1);
         return _config.LearningRate * 0.5 * (1 + Math.Cos(Math.PI * progress));
     }
 }
