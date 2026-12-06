@@ -109,6 +109,7 @@ public class HomeController : Controller
 
             // Stop any running executions before starting a new one
             var stopped = new List<string>();
+            var stillRunning = new List<Guid>();
             await foreach (var exec in job.GetContainerAppJobExecutions())
             {
                 if (exec.Data.Status?.ToString() is "Running" or "Processing" or "Unknown")
@@ -118,9 +119,13 @@ public class HomeController : Controller
                         await exec.StopExecutionJobAsync(Azure.WaitUntil.Started);
                         stopped.Add(exec.Data.Name);
                     }
-                    catch { }
+                    catch
+                    {
+                        if (GetRunId(exec.Data) is { } failedRunId) stillRunning.Add(failedRunId);
+                    }
                 }
             }
+            await MarkStaleRunsStoppedAsync(stillRunning);
 
             // Build execution template — always override to set FreshStart
             var jobData = (await job.GetAsync()).Value.Data;
@@ -181,14 +186,19 @@ public class HomeController : Controller
             var job = await GetJobResourceAsync();
 
             var stopped = new List<string>();
+            var stillRunning = new List<Guid> { run.Id };
             await foreach (var exec in job.GetContainerAppJobExecutions())
             {
                 if (exec.Data.Status?.ToString() is "Running" or "Processing" or "Unknown")
                 {
                     try { await exec.StopExecutionJobAsync(Azure.WaitUntil.Started); stopped.Add(exec.Data.Name); }
-                    catch { }
+                    catch
+                    {
+                        if (GetRunId(exec.Data) is { } failedRunId) stillRunning.Add(failedRunId);
+                    }
                 }
             }
+            await MarkStaleRunsStoppedAsync(stillRunning);
 
             var jobData = (await job.GetAsync()).Value.Data;
             var baseContainer = jobData.Template.Containers[0];
@@ -250,6 +260,10 @@ public class HomeController : Controller
             var job = await GetJobResourceAsync();
             var execution = (await job.GetContainerAppJobExecutionAsync(executionName)).Value;
             await execution.StopExecutionJobAsync(Azure.WaitUntil.Started);
+            if (GetRunId(execution.Data) is { } runId)
+                await _db.TrainingRuns
+                    .Where(r => r.Id == runId && r.Status == "running")
+                    .ExecuteUpdateAsync(s => s.SetProperty(r => r.Status, "stopped"));
             return Ok(new { message = $"Stopped {executionName}" });
         }
         catch (Exception ex)
@@ -287,6 +301,17 @@ public class HomeController : Controller
         }
     }
 
+    private static Guid? GetRunId(ContainerAppJobExecutionData data) =>
+        Guid.TryParse(data.Template?.Containers?.FirstOrDefault()?.Env
+            ?.FirstOrDefault(e => e.Name == "Training__CorrelationId")?.Value, out var id) ? id : null;
+
+    private async Task MarkStaleRunsStoppedAsync(IReadOnlyCollection<Guid> keepRunning)
+    {
+        await _db.TrainingRuns
+            .Where(r => r.Status == "running" && !keepRunning.Contains(r.Id))
+            .ExecuteUpdateAsync(s => s.SetProperty(r => r.Status, "stopped"));
+    }
+
     private async Task<ContainerAppJobResource> GetJobResourceAsync()
     {
         var subId = _config["Azure:SubscriptionId"] ?? throw new InvalidOperationException("Azure:SubscriptionId not configured");
@@ -303,28 +328,28 @@ public class HomeController : Controller
     {
         try
         {
-            var subId = _config["Azure:SubscriptionId"]!;
-            var rg = _config["Azure:ResourceGroup"] ?? "rg-transcription-trainer";
-            var jobName = _config["Azure:WorkerJobName"] ?? "trainer-worker";
+            Guid? runId = null;
+            if (executionName is not null)
+            {
+                var job = await GetJobResourceAsync();
+                var execution = (await job.GetContainerAppJobExecutionAsync(executionName)).Value;
+                runId = GetRunId(execution.Data);
+            }
+            else
+            {
+                runId = await _db.TrainingRuns.OrderByDescending(r => r.StartedAt).Select(r => (Guid?)r.Id).FirstOrDefaultAsync();
+            }
 
-            // Use az containerapp logs via the REST API — SDK doesn't expose log streaming directly,
-            // so we query the Log Analytics workspace tied to the Container Apps environment
-            var envName = _config["Azure:EnvironmentName"] ?? "cae-transcription-trainer";
+            if (runId is null)
+                return Json(new { lines = Array.Empty<string>() });
 
-            var sub = _arm.GetSubscriptionResource(new Azure.Core.ResourceIdentifier($"/subscriptions/{subId}"));
-            var rgResource = (await sub.GetResourceGroupAsync(rg)).Value;
-            var env = (await rgResource.GetContainerAppManagedEnvironmentAsync(envName)).Value;
-
-            var workspaceId = env.Data.AppLogsConfiguration?.LogAnalyticsConfiguration?.CustomerId;
-            if (workspaceId is null)
-                return Json(new { lines = new[] { "Log Analytics not configured on environment" } });
-
-            // Query logs via Log Analytics REST API
-            var query = executionName is not null
-                ? $"ContainerAppConsoleLogs_CL | where ContainerGroupName_s contains '{executionName}' | order by TimeGenerated desc | take 100 | project TimeGenerated, Log_s"
-                : $"ContainerAppConsoleLogs_CL | where ContainerAppName_s == '{jobName}' | order by TimeGenerated desc | take 100 | project TimeGenerated, Log_s";
-
-            return Json(new { workspaceId, query, note = "Use /api/training/logs/stream for real-time" });
+            var logs = await _db.TrainingLogs
+                .Where(l => l.TrainingRunId == runId)
+                .OrderByDescending(l => l.Id)
+                .Take(100)
+                .Select(l => new { l.Timestamp, l.Level, l.Message })
+                .ToListAsync();
+            return Json(logs);
         }
         catch (Exception ex)
         {
