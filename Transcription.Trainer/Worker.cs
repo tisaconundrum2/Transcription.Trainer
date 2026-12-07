@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using Transcription.Trainer.Data;
 using Transcription.Trainer.Models;
 using Transcription.Trainer.Services;
@@ -16,6 +17,7 @@ public class Worker : BackgroundService
     private readonly TrainingRunService _runs;
     private readonly MetricsService _metrics;
     private readonly BatchPreparationService _batches;
+    private readonly IServiceScopeFactory _scopeFactory;
 
     internal static SystemMetrics? LatestMetrics;
 
@@ -24,6 +26,7 @@ public class Worker : BackgroundService
         SamplePoolService pool, CheckpointService checkpoints,
         TrainingRunService runs, MetricsService metrics,
         BatchPreparationService batches,
+        IServiceScopeFactory scopeFactory,
         Logging.TrainingDbLoggerProvider? dbLogProvider = null)
     {
         _logger = logger;
@@ -34,6 +37,7 @@ public class Worker : BackgroundService
         _runs = runs;
         _metrics = metrics;
         _batches = batches;
+        _scopeFactory = scopeFactory;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -65,6 +69,7 @@ public class Worker : BackgroundService
 
         int startEpoch = 1;
         double bestLoss = double.MaxValue;
+        double bestValLoss = double.MaxValue;
         Guid runId = Guid.Empty;
         byte[]? cachedModelBytes = null;
         byte[]? cachedOptimizerBytes = null;
@@ -295,15 +300,25 @@ public class Worker : BackgroundService
             if (batchCount >= stepsPerEpoch)
             {
                 var avgLoss = validBatchCount > 0 ? epochLoss / validBatchCount : double.NaN;
-                _logger.LogInformation("Epoch {Epoch}/{Total} complete \u2014 avg loss={Loss:F4} lr={Lr:E2} ({Valid}/{Batches} valid)",
-                    epoch, _config.Epochs, avgLoss, lr, validBatchCount, batchCount);
 
-                bool isBest = !double.IsNaN(avgLoss) && avgLoss < bestLoss;
-                if (isBest) bestLoss = avgLoss;
+                var valLoss = await ComputeValidationLossAsync(model, ctcLoss, device, stoppingToken);
+
+                _logger.LogInformation("Epoch {Epoch}/{Total} complete \u2014 train={Loss:F4} val={Val:F4} lr={Lr:E2} ({Valid}/{Batches} valid)",
+                    epoch, _config.Epochs, avgLoss, valLoss ?? double.NaN, lr, validBatchCount, batchCount);
+
+                bool isBest = valLoss.HasValue
+                    ? valLoss.Value < bestValLoss
+                    : !double.IsNaN(avgLoss) && avgLoss < bestLoss;
+                if (isBest)
+                {
+                    bestLoss = double.IsNaN(avgLoss) ? bestLoss : Math.Min(bestLoss, avgLoss);
+                    if (valLoss.HasValue) bestValLoss = valLoss.Value;
+                }
 
                 await _checkpoints.SaveAsync(model, optimizer, runId, epoch, avgLoss, lr,
-                    batchCount, batchCount * _config.BatchSize, isBest, stoppingToken);
-                await _runs.UpdateStatusAsync(runId, "running", epoch, bestLoss, stoppingToken);
+                    batchCount, batchCount * _config.BatchSize, isBest, stoppingToken, valLoss);
+                await _runs.UpdateStatusAsync(runId, "running", epoch, bestLoss, stoppingToken,
+                    bestValLoss < double.MaxValue ? bestValLoss : null);
 
                 epoch++;
                 epochLoss = 0;
@@ -362,6 +377,101 @@ public class Worker : BackgroundService
                 return true;
         }
         return false;
+    }
+
+    private async Task<double?> ComputeValidationLossAsync(
+        GrassmannTranscriptionModel model, nn.Module ctcLoss, Device device, CancellationToken ct)
+    {
+        try
+        {
+            await using var scope = _scopeFactory.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<MelShardsContext>();
+
+            // Deterministic 5% validation split: samples whose ID hash lands in bucket 0 of 20
+            var allIds = await db.Samples
+                .Where(s => s.Trainable)
+                .Select(s => s.Id)
+                .ToListAsync(ct);
+            var valIds = allIds.Where(id => ((uint)id.GetHashCode()) % 20 == 0).ToList();
+
+            if (valIds.Count == 0) return null;
+
+            // Cap at 2000 samples to keep eval fast
+            if (valIds.Count > 2000)
+                valIds = valIds.Take(2000).ToList();
+
+            var valSamples = await db.Samples
+                .Where(s => valIds.Contains(s.Id))
+                .AsNoTracking()
+                .ToListAsync(ct);
+
+            _logger.LogInformation("Validation: evaluating {Count} samples", valSamples.Count);
+
+            model.eval();
+            double totalLoss = 0;
+            int validBatches = 0;
+
+            using (no_grad())
+            {
+                for (int i = 0; i < valSamples.Count; i += _config.BatchSize)
+                {
+                    var batch = valSamples.GetRange(i, Math.Min(_config.BatchSize, valSamples.Count - i));
+                    using var valScope = NewDisposeScope();
+
+                    var (mel, melLens, targets, targetLens) = _batches.Prepare(batch, device);
+                    var logProbs = model.forward(mel);
+                    var outLens = model.GetOutputLengths(melLens).to(ScalarType.Int32);
+                    outLens = outLens.clamp(max: (int)logProbs.shape[0]);
+                    var tgtLens32 = targetLens.to(ScalarType.Int32);
+
+                    var validMask = outLens.ge(tgtLens32);
+                    if (!validMask.all().item<bool>())
+                    {
+                        var validCount = (int)validMask.sum().item<long>();
+                        if (validCount == 0) continue;
+                        var validIdx = validMask.nonzero().squeeze(-1);
+                        logProbs = logProbs.index_select(1, validIdx);
+                        outLens = outLens.index_select(0, validIdx);
+                        tgtLens32 = tgtLens32.index_select(0, validIdx);
+                        var validIndices = validIdx.data<long>().ToArray();
+                        var allTgtLens = targetLens.data<long>().ToArray();
+                        var allTargetData = targets.data<int>().ToArray();
+                        var newTargets = new List<int>();
+                        long offset = 0;
+                        for (int si = 0; si < allTgtLens.Length; si++)
+                        {
+                            if (validIndices.Contains(si))
+                                for (int ti = 0; ti < allTgtLens[si]; ti++)
+                                    newTargets.Add(allTargetData[offset + ti]);
+                            offset += allTgtLens[si];
+                        }
+                        targets = tensor(newTargets.ToArray(), dtype: ScalarType.Int32).to(device);
+                    }
+
+                    var loss = ((TorchSharp.Modules.CTCLoss)ctcLoss).forward(logProbs, targets, outLens, tgtLens32);
+                    var lossVal = loss.item<float>();
+
+                    if (!float.IsNaN(lossVal) && !float.IsInfinity(lossVal))
+                    {
+                        totalLoss += lossVal;
+                        validBatches++;
+                    }
+                }
+            }
+
+            model.train();
+
+            if (validBatches == 0) return null;
+            var avgVal = totalLoss / validBatches;
+            _logger.LogInformation("Validation loss: {ValLoss:F4} ({Batches} batches)", avgVal, validBatches);
+            return avgVal;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Validation failed, skipping: {Message}", ex.Message);
+            model.train();
+            return null;
+        }
     }
 
     private double GetLearningRate(int epoch, int batch, int stepsPerEpoch)

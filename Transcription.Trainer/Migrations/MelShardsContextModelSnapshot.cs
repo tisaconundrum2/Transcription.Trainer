@@ -122,6 +122,10 @@ namespace Transcription.Trainer.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("training_run_id");
 
+                    b.Property<double?>("ValLoss")
+                        .HasColumnType("double precision")
+                        .HasColumnName("val_loss");
+
                     b.HasKey("Id")
                         .HasName("checkpoints_pkey");
 
@@ -274,6 +278,10 @@ namespace Transcription.Trainer.Migrations
                     b.Property<double?>("BestLoss")
                         .HasColumnType("double precision")
                         .HasColumnName("best_loss");
+
+                    b.Property<double?>("BestValLoss")
+                        .HasColumnType("double precision")
+                        .HasColumnName("best_val_loss");
 
                     b.Property<DateTime?>("CompletedAt")
                         .HasColumnType("timestamp with time zone")

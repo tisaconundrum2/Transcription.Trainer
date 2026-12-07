@@ -31,6 +31,8 @@ public partial class TrainingRun
 
     public double? BestLoss { get; set; }
 
+    public double? BestValLoss { get; set; }
+
     public string? Status { get; set; }
 
     public ICollection<Checkpoint> Checkpoints { get; set; } = new List<Checkpoint>();

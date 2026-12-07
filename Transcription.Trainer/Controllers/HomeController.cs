@@ -51,6 +51,7 @@ public class HomeController : Controller
                 c.Id,
                 c.Epoch,
                 c.TrainLoss,
+                c.ValLoss,
                 c.LearningRate,
                 c.BatchesTrained,
                 c.SamplesTrained,

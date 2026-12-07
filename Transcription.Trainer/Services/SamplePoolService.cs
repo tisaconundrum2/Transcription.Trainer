@@ -146,17 +146,13 @@ public class SamplePoolService
         var db = scope.ServiceProvider.GetRequiredService<MelShardsContext>();
 
         int skipPos = windowOffset % _allIds.Count;
-        int toLoad = Math.Min(count, _allIds.Count);
+        int toLoad = Math.Min(count, _allIds.Count - skipPos);
 
         _logger.LogInformation("Loading {Count} samples (window offset {Offset})", toLoad, skipPos);
 
-        var query = db.Samples.Where(s => s.Trainable);
-        if (!string.IsNullOrEmpty(_config.Dataset))
-            query = query.Where(s => _config.DatasetList.Contains(s.Dataset));
-        var samples = await query
-            .OrderBy(s => s.Id)
-            .Skip(skipPos)
-            .Take(toLoad)
+        var idsToLoad = _allIds.GetRange(skipPos, toLoad);
+        var samples = await db.Samples
+            .Where(s => idsToLoad.Contains(s.Id))
             .AsNoTracking()
             .ToListAsync(ct);
 
@@ -202,6 +198,9 @@ public class SamplePoolService
         var ids = await query
             .Select(s => s.Id)
             .ToListAsync(ct);
+
+        // Exclude validation holdout (5% by hash)
+        ids.RemoveAll(id => ((uint)id.GetHashCode()) % 20 == 0);
 
         ShuffleInPlace(ids);
         return ids;

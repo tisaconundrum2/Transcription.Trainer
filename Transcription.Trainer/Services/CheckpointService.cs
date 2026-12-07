@@ -20,7 +20,8 @@ public class CheckpointService
     public async Task SaveAsync(
         GrassmannTranscriptionModel model, optim.Optimizer optimizer,
         Guid runId, int epoch, double loss, double lr,
-        int batches, int samples, bool isBest, CancellationToken ct)
+        int batches, int samples, bool isBest, CancellationToken ct,
+        double? valLoss = null)
     {
         var modelData = SaveModelToBytes(model);
         var optimizerData = SaveOptimizerToBytes(optimizer);
@@ -43,6 +44,7 @@ public class CheckpointService
             TrainingRunId = runId,
             Epoch = epoch,
             TrainLoss = loss,
+            ValLoss = valLoss,
             LearningRate = lr,
             BatchesTrained = batches,
             SamplesTrained = samples,

@@ -212,6 +212,7 @@
                         <tr>
                             <th>Epoch</th>
                             <th>Loss</th>
+                            <th>Val</th>
                             <th>LR</th>
                             <th>Batches</th>
                             <th>Samples</th>
@@ -415,6 +416,7 @@
             tbody.innerHTML = cpData.map(d => `<tr class="${d.isBest ? 'table-success' : ''}">
                 <td>${d.epoch}</td>
                 <td>${d.trainLoss.toFixed(4)}</td>
+                <td>${d.valLoss != null ? d.valLoss.toFixed(4) : '—'}</td>
                 <td>${d.learningRate.toExponential(2)}</td>
                 <td>${d.batchesTrained}</td>
                 <td>${d.samplesTrained}</td>

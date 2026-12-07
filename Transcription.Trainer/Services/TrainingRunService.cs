@@ -31,7 +31,8 @@ public class TrainingRunService
         return run.Id;
     }
 
-    public async Task UpdateStatusAsync(Guid runId, string status, int epoch, double bestLoss, CancellationToken ct)
+    public async Task UpdateStatusAsync(Guid runId, string status, int epoch, double bestLoss, CancellationToken ct,
+        double? bestValLoss = null)
     {
         await using var scope = _scopeFactory.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<MelShardsContext>();
@@ -44,6 +45,7 @@ public class TrainingRunService
                 .SetProperty(r => r.Status, status)
                 .SetProperty(r => r.CurrentEpoch, epoch)
                 .SetProperty(r => r.BestLoss, dbBestLoss)
+                .SetProperty(r => r.BestValLoss, bestValLoss)
                 .SetProperty(r => r.CompletedAt, status == "completed" ? DateTime.UtcNow : (DateTime?)null),
             ct);
     }

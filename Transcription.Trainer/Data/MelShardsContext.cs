@@ -93,6 +93,7 @@ public partial class MelShardsContext : DbContext
             entity.Property(e => e.CurrentLoss).HasColumnName("current_loss");
             entity.Property(e => e.MetricsJson).HasColumnName("metrics_json");
             entity.Property(e => e.BestLoss).HasColumnName("best_loss");
+            entity.Property(e => e.BestValLoss).HasColumnName("best_val_loss");
             entity.Property(e => e.Status).HasColumnName("status");
         });
 
@@ -111,6 +112,7 @@ public partial class MelShardsContext : DbContext
             entity.Property(e => e.TrainingRunId).HasColumnName("training_run_id");
             entity.Property(e => e.Epoch).HasColumnName("epoch");
             entity.Property(e => e.TrainLoss).HasColumnName("train_loss");
+            entity.Property(e => e.ValLoss).HasColumnName("val_loss");
             entity.Property(e => e.LearningRate).HasColumnName("learning_rate");
             entity.Property(e => e.BatchesTrained).HasColumnName("batches_trained");
             entity.Property(e => e.SamplesTrained).HasColumnName("samples_trained");
